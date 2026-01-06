@@ -1,0 +1,7 @@
+scrapy==2.13.4
+psycopg2-binary==2.9.11
+playwright==1.57.0
+scrapy-playwright==0.0.44
+# Optional: pin other deps if you manage them explicitly
+# e.g. parsel==1.10.0
+

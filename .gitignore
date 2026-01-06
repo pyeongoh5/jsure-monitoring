@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+*.pyo
+*.pyd
+
+# Virtualenv
+venv/
+env/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Scrapy
+.scrapy/
+
+# Docker
+*.pid
+*.seed
+*.log
+*.tmp
+
+# Byte-compiled / cache
+*.sqlite3
+
+# Coverage / testing
+.coverage
+htmlcov/
+.pytest_cache/
+
+pgdata/
