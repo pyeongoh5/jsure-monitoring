@@ -12,7 +12,7 @@ docker compose up --build
 ## Table Setup
 ### Create PLP Table Query
 ```sql
-CREATE TABLE scraped_data (
+CREATE TABLE qoo10_plp (
     id SERIAL PRIMARY KEY,
     gathered_at TIMESTAMP,              -- 수집 시각 (문자열 대신 TIMESTAMP 권장)
     year_date DATE,                     -- YYYY-MM-DD 형식 날짜

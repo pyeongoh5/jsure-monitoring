@@ -1,7 +1,7 @@
 from scrapy_app.items.base_item import BaseItem
 
 
-class Q10PLPItem(BaseItem):
+class Qoo10PLPItem(BaseItem):
     category1_code: str | None = None
     category2_code: str | None = None
     category3_code: str | None = None

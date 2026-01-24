@@ -1,11 +1,12 @@
 from scrapy_app.db.connection import PostgreSQLConnection
-from scrapy_app.items.q10_plp_item import Q10PLPItem
+from scrapy_app.items.qoo10_plp_item import Qoo10PLPItem
 
 
-class Q10PLPPipeline:
+class Qoo10PLPPipeline:
     def __init__(self):
         self.cur = None
         self.conn = None
+        self.counter = 0
 
     def open_spider(self, spider):
         self.conn = PostgreSQLConnection().connect()
@@ -16,10 +17,10 @@ class Q10PLPPipeline:
         self.cur.close()
         self.conn.close()
 
-    def process_item(self, item: Q10PLPItem, spider):
+    def process_item(self, item: Qoo10PLPItem, spider):
         obj = item.to_dict()
         self.cur.execute(
-            "INSERT INTO q10_plp ("
+            "INSERT INTO qoo10_plp ("
             "gathered_at, "
             "year_date, "
             "category1_code, "
@@ -38,4 +39,7 @@ class Q10PLPPipeline:
              )
         )
         print("process_item:", obj.get("seller"))
+        self.counter += 1
+        if self.counter % 100 == 0:
+            self.conn.commit()
         return item

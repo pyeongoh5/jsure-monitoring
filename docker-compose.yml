@@ -13,7 +13,7 @@ services:
     volumes:
       - ./pgdata:/var/lib/postgresql/data
 
-  scrapy:
+  scrapy_plp-0:
     build:
       context: .
       dockerfile: scrapy_app/Dockerfile
@@ -27,4 +27,52 @@ services:
       - SCRAPY_PLAYWRIGHT_SCROLLS=50
     volumes:
       - ./:/app
-    command: scrapy crawl q10_plp_spider
+    command: scrapy crawl qoo10_plp_spider -a process_id=0
+
+  scrapy_plp-1:
+    build:
+      context: .
+      dockerfile: scrapy_app/Dockerfile
+    working_dir: /app
+    depends_on:
+      - db
+    environment:
+      - DATABASE_URL=postgresql://scrapyuser:scrapypass@db:5432/scrapydb
+      - SCRAPY_REACTOR=twisted.internet.asyncioreactor.AsyncioSelectorReactor
+      - ENABLE_SCRAPY_PLAYWRIGHT=1
+      - SCRAPY_PLAYWRIGHT_SCROLLS=50
+    volumes:
+      - ./:/app
+    command: scrapy crawl qoo10_plp_spider -a process_id=1
+
+  scrapy_plp-2:
+    build:
+      context: .
+      dockerfile: scrapy_app/Dockerfile
+    working_dir: /app
+    depends_on:
+      - db
+    environment:
+      - DATABASE_URL=postgresql://scrapyuser:scrapypass@db:5432/scrapydb
+      - SCRAPY_REACTOR=twisted.internet.asyncioreactor.AsyncioSelectorReactor
+      - ENABLE_SCRAPY_PLAYWRIGHT=1
+      - SCRAPY_PLAYWRIGHT_SCROLLS=50
+    volumes:
+      - ./:/app
+    command: scrapy crawl qoo10_plp_spider -a process_id=2
+
+  scrapy_category:
+    build:
+      context: .
+      dockerfile: scrapy_app/Dockerfile
+    working_dir: /app
+    depends_on:
+      - db
+    environment:
+      - DATABASE_URL=postgresql://scrapyuser:scrapypass@db:5432/scrapydb
+      - SCRAPY_REACTOR=twisted.internet.asyncioreactor.AsyncioSelectorReactor
+      - ENABLE_SCRAPY_PLAYWRIGHT=1
+      - SCRAPY_PLAYWRIGHT_SCROLLS=50
+    volumes:
+      - ./:/app
+    command: scrapy crawl qoo10_category_spider
