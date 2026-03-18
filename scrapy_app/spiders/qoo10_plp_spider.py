@@ -8,27 +8,55 @@ from scrapy_playwright.page import PageMethod
 from scrapy_app.db.connection import PostgreSQLConnection
 from scrapy_app.items.qoo10_plp_item import Qoo10PLPItem
 
-process_id = int(os.environ.get("SCRAPY_PROCESS_ID", 0))
+# CATEGORY_QUERY = f"""
+# SELECT distinct url FROM qoo10_categories WHERE year_date = ( SELECT year_date FROM qoo10_categories ORDER BY year_date DESC LIMIT 1 ) AND MOD(id, 3) = {process_id};
+# """
 
-CATEGORY_QUERY = f"""
-SELECT url FROM qoo10_categories WHERE year_date = ( SELECT year_date FROM qoo10_categories ORDER BY year_date DESC LIMIT 1 ) AND MOD(id, 3) = {process_id};
-"""
 
 class Q10PLPSpider(Spider):
     name = "qoo10_plp_spider"
-
-    query_string = "?keywordArrLength=1&brand_keyword=&keyword_hist=&keyword=&within_keyword_auto_change=&sortType=SORT_RANK_POINT&dispType=LIST&flt_pri_idx=&filterDelivery=NNNNNANNNN&search_global_yn=&basis=&shipFromNation=KR&shipto=&SearchNationCode=&is_research_yn=Y&hid_keyword=&video_goods_yn=&coupon_filter_no=&gd_type=&drugs_type=&promotion_yn=&priceMin=&priceMax=&category_specific_kw_nos=&curPage=1&pageSize=40&partial=on&brandno=#anchor_detail_top"
+    region = "JP"
+    query_string = f"?keywordArrLength=1&brand_keyword=&keyword_hist=&keyword=&within_keyword_auto_change=&sortType=SORT_RANK_POINT&dispType=LIST&flt_pri_idx=&filterDelivery=NNNNNANNNN&search_global_yn=&basis=&shipFromNation={region}&shipto=&SearchNationCode=&is_research_yn=Y&hid_keyword=&video_goods_yn=&coupon_filter_no=&gd_type=&drugs_type=&promotion_yn=&priceMin=&priceMax=&category_specific_kw_nos=&curPage=1&pageSize=40&partial=on&brandno=#anchor_detail_top"
     year_date = datetime.now().strftime("%Y-%m-%d")
     custom_settings = {
         "ITEM_PIPELINES": {
             "scrapy_app.pipelines.qoo10_plp_pipeline.Qoo10PLPPipeline": 300,
         },
+        "PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT": 60000,
         "CONCURRENT_REQUESTS": 32,  # 기본 16 → 늘려보기
         "CONCURRENT_REQUESTS_PER_DOMAIN": 8,
         "DOWNLOAD_DELAY": 0,  # 지연 제거
         "PLAYWRIGHT_MAX_CONTEXTS": 8,
         "PLAYWRIGHT_MAX_PAGES_PER_CONTEXT": 4,
     }
+
+
+    def __init__(self, process_id=0, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.process_id = int(process_id)
+
+        self.CATEGORY_MISSING_QUERY = f"""
+        WITH target AS (
+            SELECT DISTINCT category3_code, url
+            FROM qoo10_categories
+            WHERE year_date = (
+                SELECT year_date
+                FROM qoo10_categories
+                ORDER BY year_date DESC
+                LIMIT 1
+            )
+            AND MOD(category3_code::int, 3) = {self.process_id}
+        ),
+        collected AS (
+            SELECT DISTINCT category3_code
+            FROM qoo10_plp where region = '{self.region}'
+        )
+        SELECT distinct t.url
+        FROM target t
+        LEFT JOIN collected c
+               ON t.category3_code = c.category3_code
+        WHERE c.category3_code IS NULL;
+        """
 
     def make_q10_url(self, base_url):
         url = ''
@@ -40,7 +68,9 @@ class Q10PLPSpider(Spider):
     def get_categories_from_db(self):
         conn = PostgreSQLConnection().connect()
         cur = conn.cursor()
-        cur.execute(CATEGORY_QUERY)
+        # cur.execute(CATEGORY_QUERY)
+        cur.execute(self.CATEGORY_MISSING_QUERY)
+        print("query: ", self.CATEGORY_MISSING_QUERY)
         result = cur.fetchall()
         return result
         # return [['https://www.qoo10.jp/cat/120000025/220000204/320001875']]
@@ -78,7 +108,13 @@ class Q10PLPSpider(Spider):
         iterations = int(os.environ.get('SCRAPY_PLAYWRIGHT_SCROLLS', '80'))
         url = self.make_q10_url(base_url)
 
-        meta = {"playwright": True, "url": url}
+        meta = {
+            "playwright": True,
+            "url": url,
+            "playwright_page_goto_kwargs": {
+                "wait_until": "domcontentloaded"
+            },
+        }
         meta_methods = []
 
         # add repeated evaluate calls to simulate continuous scrolling and allow early stop
@@ -104,20 +140,31 @@ class Q10PLPSpider(Spider):
         #     yield req
         urls = self.get_categories_from_db()
         print("urls:", len(urls))
+        retries = 0
         for row in urls:
-            yield self._build_requests(row[0])
+            print("url:", row[0])
+            try:
+                yield self._build_requests(row[0])
+            except:
+                retries += 1
+                print("retrying...", retries)
+                if retries < 5:
+                    yield self._build_requests(row[0])
         #     yield scrapy.Request(url=row[0], callback=self.parse)
         # return self.get_categories_from_db()
 
 
     def parse(self, response):
-        categories = response.meta.get('categories', [])
-        hrefs = response.css('#search_result_item_list a.lnk_sh::attr(href)').getall()
+        try:
+            categories = response.meta.get('categories', [])
+            hrefs = response.css('#search_result_item_list a.lnk_sh::attr(href)').getall()
 
-        print("hrefs:", len(hrefs))
-        #
-        for href in hrefs:
-            yield self.make_q10_item(href = href, url=response.url)
+            print("hrefs:", len(hrefs))
+            #
+            for href in hrefs:
+                yield self.make_q10_item(href = href, url=response.url)
+        except Exception as e:
+            print("parse error:", e)
 
     def make_q10_item(self, href, url):
         item = Qoo10PLPItem(year_date=self.year_date)
@@ -135,6 +182,7 @@ class Q10PLPSpider(Spider):
             category3_code=category3_code,
             seller=seller,
             plp_url=plp_url,
+            region=self.region,
         )
 
         print("make_q10_item:", item.to_dict())

@@ -32,7 +32,7 @@ class Qoo10CategoryPipeline:
             (obj.get("gathered_at"),
              obj.get("year_date"),
              obj.get("category1_code"),
-             obj.get("category2_name"),
+             obj.get("category1_name"),
              obj.get("category2_code"),
              obj.get("category2_name"),
              obj.get("category3_code"),
@@ -40,5 +40,5 @@ class Qoo10CategoryPipeline:
              obj.get("url"),
              )
         )
-        print("process_item:", obj.get("seller"))
+
         return item
