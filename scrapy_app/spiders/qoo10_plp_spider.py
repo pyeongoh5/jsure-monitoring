@@ -15,7 +15,7 @@ from scrapy_app.items.qoo10_plp_item import Qoo10PLPItem
 
 class Q10PLPSpider(Spider):
     name = "qoo10_plp_spider"
-    region = "JP"
+    region = "KR"
     query_string = f"?keywordArrLength=1&brand_keyword=&keyword_hist=&keyword=&within_keyword_auto_change=&sortType=SORT_RANK_POINT&dispType=LIST&flt_pri_idx=&filterDelivery=NNNNNANNNN&search_global_yn=&basis=&shipFromNation={region}&shipto=&SearchNationCode=&is_research_yn=Y&hid_keyword=&video_goods_yn=&coupon_filter_no=&gd_type=&drugs_type=&promotion_yn=&priceMin=&priceMax=&category_specific_kw_nos=&curPage=1&pageSize=40&partial=on&brandno=#anchor_detail_top"
     year_date = datetime.now().strftime("%Y-%m-%d")
     custom_settings = {

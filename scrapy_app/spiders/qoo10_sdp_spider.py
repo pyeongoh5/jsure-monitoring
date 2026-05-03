@@ -20,7 +20,7 @@ target_keys = [COMPANY_NAME, ADDRESS, MAIL, CONTACT]
 class Q10PLPSpider(Spider):
     name = "qoo10_sdp_spider"
 
-    region = 'JP'
+    region = 'KR'
     base_url = 'https://www.qoo10.jp/shop-info/'
     year_date = datetime.now().strftime("%Y-%m-%d")
     custom_settings = {
@@ -37,22 +37,22 @@ class Q10PLPSpider(Spider):
     def __init__(self):
         super().__init__()
 
-        # self.SDP_QUERY = f"""
-        #     SELECT distinct seller FROM qoo10_plp WHERE year_date = ( SELECT MAX(year_date) FROM qoo10_plp );
-        # """
-
-        self.SDP_MISSING_QUERY = f"""
-            WITH target as (
-                select distinct seller from qoo10_plp where region = 'JP'
-            ), collected as (
-            SELECT 
-                url,
-                split_part(url, '/', regexp_count(url, '/') + 1) AS seller
-            FROM qoo10_sdp where region = 'JP'
-            )
-            select distinct target.seller from target left join collected on target.seller = collected.seller
-            where collected.seller is null
+        self.SDP_QUERY = f"""
+            SELECT distinct seller FROM qoo10_plp WHERE year_date = ( SELECT MAX(year_date) FROM qoo10_plp );
         """
+
+        # self.SDP_MISSING_QUERY = f"""
+        #     WITH target as (
+        #         select distinct seller from qoo10_plp where gathered_at > '2026-04-01'
+        #     ), collected as (
+        #     SELECT
+        #         url,
+        #         split_part(url, '/', regexp_count(url, '/') + 1) AS seller
+        #     FROM qoo10_sdp where gathered_at > '2026-04-01'
+        #     )
+        #     select distinct target.seller from target left join collected on target.seller = collected.seller
+        #     where collected.seller is null
+        # """
 
     def make_q10_url(self, seller):
         return self.base_url + seller
@@ -60,8 +60,8 @@ class Q10PLPSpider(Spider):
     def get_categories_from_db(self):
         conn = PostgreSQLConnection().connect()
         cur = conn.cursor()
-        # cur.execute(self.SDP_QUERY)
-        cur.execute(self.SDP_MISSING_QUERY)
+        cur.execute(self.SDP_QUERY)
+        # cur.execute(self.SDP_MISSING_QUERY)
         result = cur.fetchall()
         return result
 
