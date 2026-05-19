@@ -21,6 +21,7 @@ docker compose --profile qoo10 up --build scrapy_plp-0
 docker compose --profile qoo10 up --build scrapy_plp-1
 docker compose --profile qoo10 up --build scrapy_plp-2
 docker compose --profile qoo10 up --build scrapy_sdp
+docker compose --profile qoo10 up --build scrapy_qoo10_shop
 
 # 3) Rakuten 카테고리 수집
 docker compose --profile rakuten up --build scrapy_rakuten_category
@@ -40,6 +41,7 @@ docker compose --profile rakuten-rate-limit up --build scrapy_rakuten_rate_limit
 scrapy crawl qoo10_category_spider
 scrapy crawl qoo10_plp_spider
 scrapy crawl qoo10_sdp_spider
+scrapy crawl qoo10_shop_spider
 
 # Rakuten
 scrapy crawl rakuten_category
@@ -100,6 +102,21 @@ CREATE TABLE qoo10_sdp (
     url             TEXT
 );
 ```
+
+#### `qoo10_shop`
+```sql
+CREATE TABLE qoo10_shop (
+    id            SERIAL PRIMARY KEY,
+    gathered_at   DATE,
+    year_date     DATE,
+    seller        VARCHAR,
+    shop_url      TEXT,
+    follower_cnt  INTEGER          -- 수집 실패 시 NULL
+);
+```
+
+`qoo10_plp` 최신 `year_date` 의 distinct seller 를 입력으로, 각 셀러의
+shop top 페이지에서 follower 수를 수집해 한 행씩 저장합니다.
 
 ### Rakuten
 
@@ -199,6 +216,7 @@ ALTER TABLE rakuten_plp ADD COLUMN IF NOT EXISTS seller_name VARCHAR;
 | `qoo10_category_spider` | Qoo10 ビューティー・コスメ 카테고리 트리 | DB: `qoo10_categories` |
 | `qoo10_plp_spider` | Qoo10 PLP(상품 목록) 수집 | DB: `qoo10_plp` |
 | `qoo10_sdp_spider` | Qoo10 SDP(판매자 상세) 수집 | DB: `qoo10_sdp` |
+| `qoo10_shop_spider` | Qoo10 shop top 페이지 follower 수 수집 | DB: `qoo10_shop` |
 | `rakuten_category` | Rakuten 화장품 카테고리 트리 (3 레벨) | DB: `rakuten_categories`, `rakuten_categories.csv/json` |
 | `rakuten_plp` | Rakuten 일간 랭킹 PLP + seller 회사정보 보강 (페이지네이션 자동 추적) | DB: `rakuten_plp`, `rakuten_plp.csv/json` |
 | `rakuten_rate_limit` | Rakuten Rate Limit 측정 (Decodo 프록시) | `rakuten_results.csv`, `rakuten_rate_limit_report.json` |
