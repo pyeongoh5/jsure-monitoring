@@ -32,8 +32,9 @@ class Qoo10SDPPipeline:
                 "mail, "
                 "contact, "
                 "region, "
-                "url) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                "url, "
+                "is_official) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (obj.get("gathered_at"),
                  obj.get("year_date"),
                  obj.get("company"),
@@ -41,7 +42,8 @@ class Qoo10SDPPipeline:
                  obj.get("mail"),
                  obj.get("contact"),
                  obj.get("region"),
-                 obj.get("url"))
+                 obj.get("url"),
+                 obj.get("is_official"))
             )
             self.conn.commit()
         except Exception as e:

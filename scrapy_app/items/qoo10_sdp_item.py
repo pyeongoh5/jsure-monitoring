@@ -8,6 +8,7 @@ class Qoo10SDPItem(BaseItem):
     contact: str | None = None
     url: str | None = None
     region: str | None = None
+    is_official: bool | None = None
 
     def __init__(self, year_date: str):
         super().__init__(year_date=year_date)
@@ -18,7 +19,8 @@ class Qoo10SDPItem(BaseItem):
             mail: str | None = None,
             contact: str | None = None,
             url: str | None = None,
-            region: str | None = None
+            region: str | None = None,
+            is_official: bool | None = None,
         ):
         self.company = company
         self.address = address
@@ -26,6 +28,7 @@ class Qoo10SDPItem(BaseItem):
         self.contact = contact
         self.url = url
         self.region = region
+        self.is_official = is_official
         return self
 
     def to_dict(self):
@@ -38,4 +41,5 @@ class Qoo10SDPItem(BaseItem):
             "contact": self.contact,
             "url": self.url,
             "region": self.region,
+            "is_official": self.is_official,
         }

@@ -99,8 +99,14 @@ CREATE TABLE qoo10_sdp (
     mail            VARCHAR,
     contact         VARCHAR,
     region          VARCHAR,
-    url             TEXT
+    url             TEXT,
+    is_official     BOOL              -- 공식점포 여부 (shop top 페이지의 .official 또는 .item 안 '公式')
 );
+```
+
+**기존 테이블 마이그레이션** (`is_official` 컬럼 추가)
+```sql
+ALTER TABLE qoo10_sdp ADD COLUMN IF NOT EXISTS is_official BOOLEAN;
 ```
 
 #### `qoo10_shop`
@@ -207,6 +213,7 @@ ALTER TABLE rakuten_plp RENAME COLUMN seller TO seller_id;
 ALTER TABLE rakuten_plp ADD COLUMN IF NOT EXISTS seller_name VARCHAR;
 ```
 
+
 ---
 
 ## 스파이더 개요
@@ -249,6 +256,41 @@ scrapy crawl rakuten_plp -a categories=204202,210450 -a period=weekly
 - `categories`: 콤마구분 `category3_code` 강제 지정. 지정 시 DB 조회 스킵
 
 ### 통합 조회 쿼리
+#### Qoo10
+```sql
+WITH sdp AS (                                                                                            
+      SELECT                                                                                             
+          s.*,                                                                                           
+          split_part(                                                                                      
+              regexp_replace(s.url, '/$', ''),
+              '/',                                                                                         
+              regexp_count(regexp_replace(s.url, '/$', ''), '/') + 1
+          ) AS seller,                                                                                     
+          'https://www.qoo10.jp/shop/'
+              || split_part(                                                                               
+                     regexp_replace(s.url, '/$', ''),       
+                     '/',                                                                                
+                     regexp_count(regexp_replace(s.url, '/$', ''), '/') + 1                                
+                 )
+              || '/' AS shop_url                                                                           
+        FROM qoo10_sdp s                                    
+       WHERE s.year_date = (SELECT MAX(year_date) FROM qoo10_sdp)                                        
+  ),                                                                                                       
+  shop AS (
+      SELECT DISTINCT ON (seller)                                                                          
+             seller, follower_cnt                           
+        FROM qoo10_shop                                                                                    
+       WHERE year_date = (SELECT MAX(year_date) FROM qoo10_shop)
+       ORDER BY seller, follower_cnt DESC NULLS LAST                                                       
+  )                                                                                                        
+  SELECT sdp.*,                                                                                          
+         shop.follower_cnt                                                                                 
+    FROM sdp                                                
+    LEFT JOIN shop ON shop.seller = sdp.seller                                                           
+   ORDER BY shop.follower_cnt DESC NULLS LAST;  
+```
+
+#### Rakuten
 ```sql
 SELECT                                                                                                    
       -- PLP 식별                                                                                         

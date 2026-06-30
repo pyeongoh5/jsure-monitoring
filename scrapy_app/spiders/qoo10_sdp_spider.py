@@ -1,12 +1,7 @@
 from scrapy import Spider, Request
 import os
 from datetime import datetime
-from urllib.parse import urlparse
-
-from scrapy_playwright.page import PageMethod
-
 from scrapy_app.db.connection import PostgreSQLConnection
-from scrapy_app.items.qoo10_plp_item import Qoo10PLPItem
 from scrapy_app.items.qoo10_sdp_item import Qoo10SDPItem
 
 process_id = int(os.environ.get("SCRAPY_PROCESS_ID", 0))
@@ -16,6 +11,8 @@ ADDRESS = '住所'
 MAIL = 'メール'
 CONTACT = '連絡先'
 target_keys = [COMPANY_NAME, ADDRESS, MAIL, CONTACT]
+
+official_text = '公式'
 
 class Q10PLPSpider(Spider):
     name = "qoo10_sdp_spider"
@@ -38,7 +35,7 @@ class Q10PLPSpider(Spider):
         super().__init__()
 
         self.SDP_QUERY = f"""
-            SELECT distinct seller FROM qoo10_plp WHERE year_date = ( SELECT MAX(year_date) FROM qoo10_plp );
+            SELECT distinct seller, region FROM qoo10_plp WHERE year_date = ( SELECT MAX(year_date) FROM qoo10_plp );
         """
 
         # self.SDP_MISSING_QUERY = f"""
@@ -68,14 +65,15 @@ class Q10PLPSpider(Spider):
     def start_requests(self):
         # for req in self._build_requests(self.categories):
         #     yield req
-        sellers = self.get_categories_from_db()
-        print("sellers:", len(sellers))
-        for [seller] in sellers:
+        rows = self.get_categories_from_db()
+        print("sellers:", len(rows))
+        for [seller, region] in rows:
             url = self.make_q10_url(seller)
-            yield Request(url, callback=self.parse)
+            yield Request(url, callback=self.parse, meta={"seller": seller, "region": region})
 
     def parse(self, response):
-        url = response.url
+        region = response.meta["region"]
+        seller = response.meta["seller"]
         result = {key: None for key in target_keys}
         dts = response.css(".seller .slr_info dl dt::text").getall()
         dds = response.css(".seller .slr_info dl dd::text").getall()
@@ -86,9 +84,58 @@ class Q10PLPSpider(Spider):
             if key in result:
                 result[key] = value
 
-        yield self.make_q10_item(url, result)
+        # 공식점포 여부는 shop top 페이지를 별도로 가져와서 판정
+        shop_url = f"https://www.qoo10.jp/shop/{seller}/"
+        yield Request(
+            shop_url,
+            callback=self.parse_official_and_emit,
+            errback=self.errback_official,
+            dont_filter=True,
+            meta={
+                "seller": seller,
+                "region": region,
+                "info_url": response.url,
+                "result": result,
+            },
+        )
 
-    def make_q10_item(self, url, seller_info: dict[str, str | None]):
+    def parse_official_and_emit(self, response):
+        meta = response.meta
+        yield self.make_q10_item(
+            url=meta["info_url"],
+            seller_info=meta["result"],
+            region=meta["region"],
+            is_official=self.parse_official(response),
+        )
+
+    def errback_official(self, failure):
+        # shop top 요청 실패 시에도 SDP 정보는 저장 (is_official 만 None)
+        meta = failure.request.meta
+        spider_logger = self.logger
+        spider_logger.warning(
+            f"shop top 요청 실패 seller={meta.get('seller')}: {failure.value!r}"
+        )
+        yield self.make_q10_item(
+            url=meta["info_url"],
+            seller_info=meta["result"],
+            region=meta["region"],
+            is_official=None,
+        )
+
+    def parse_official(self, response) -> bool:
+        """shop top 페이지가 공식점포인지 판정."""
+        if response.css(".official"):
+            return True
+        item = response.css(".item").get()
+        return bool(item) and official_text in item
+
+    def make_q10_item(
+        self,
+        url: str,
+        seller_info: dict[str, str | None],
+        region: str,
+        is_official: bool | None = None,
+    ):
         item = Qoo10SDPItem(year_date=self.year_date)
 
         item.of(
@@ -97,7 +144,8 @@ class Q10PLPSpider(Spider):
             mail=seller_info.get(MAIL),
             contact=seller_info.get(CONTACT),
             url=url,
-            region=self.region
+            region=region,
+            is_official=is_official,
         )
 
         print("item:", item.to_dict())
