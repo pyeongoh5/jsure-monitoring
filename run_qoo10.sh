@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Qoo10 수집 → 단계마다 검증 → 실패하면 느리게 자동 재실행 → 통합 CSV → 메일.
+#   ./run_qoo10.sh                전체 (category plp sdp shop report)
+#   ./run_qoo10.sh --dry-run      메일 없이 CSV 까지
+#   ./run_qoo10.sh sdp            한 단계만
+#   ./run_qoo10.sh --from sdp     그 단계부터 끝까지 (재개)
+#
+# 수집 속도는 scrapy 설정을 그대로 넘긴다 (cmdline 이 spider custom_settings 를 이긴다).
+# 비워두면 각 spider 의 하드코딩 값이 기본값으로 쓰인다.
+#   QOO10_SDP_OPTS="-s DOWNLOAD_DELAY=0.6 -s AUTOTHROTTLE_TARGET_CONCURRENCY=2" ./run_qoo10.sh sdp
+#   QOO10_PLP_OPTS / QOO10_SHOP_OPTS / QOO10_CATEGORY_OPTS 도 동일.
+#
+# 메일 설정은 .env (GMAIL_USER / GMAIL_APP_PASSWORD / MAIL_TO) 참고.
+# 검증 임계치는 scripts/verify_qoo10.py 참고.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if [ -f .env ]; then
+  set -a; . ./.env; set +a
+fi
+
+PYTHON=python3
+[ -x .venv/bin/python ] && PYTHON=.venv/bin/python
+
+STAGES=(category plp sdp shop report)
+
+# 검증 실패 시 단계를 이 순서로 느리게 다시 돌린다. 마지막까지 실패하면 중단.
+# ponytail: 산술 대신 리터럴 사다리. 노브가 늘면 그때 계산식으로.
+RETRY_OPTS=(
+  "-s DOWNLOAD_DELAY=0.5 -s AUTOTHROTTLE_ENABLED=True -s AUTOTHROTTLE_TARGET_CONCURRENCY=2 -s CONCURRENT_REQUESTS_PER_DOMAIN=2"
+  "-s DOWNLOAD_DELAY=1.0 -s AUTOTHROTTLE_ENABLED=True -s AUTOTHROTTLE_TARGET_CONCURRENCY=1 -s CONCURRENT_REQUESTS_PER_DOMAIN=1"
+  "-s DOWNLOAD_DELAY=2.0 -s AUTOTHROTTLE_ENABLED=True -s AUTOTHROTTLE_TARGET_CONCURRENCY=1 -s CONCURRENT_REQUESTS_PER_DOMAIN=1"
+)
+
+# N초 동안 아이템이 한 건도 안 나오면 spider 를 닫는다. 멈춘 프로세스가 wait 를
+# 영원히 붙잡는 걸 막는다 — 정상 plp 는 분당 수백~수천 건을 긁는다.
+# ponytail: 워치독 대신 scrapy 기본 기능. 다른 프로세스 상태를 안 봐도 5분 무수확이면 고장이다.
+NO_ITEM_TIMEOUT=${QOO10_NO_ITEM_TIMEOUT:-300}
+# sdp 는 523 차단 구간에서 재시도만 도느라 합법적으로 오래 비어 있을 수 있다
+SDP_NO_ITEM_TIMEOUT=${QOO10_SDP_NO_ITEM_TIMEOUT:-900}
+
+# plp 재개용. KR 만 다시 돌리고 싶으면 QOO10_PLP_REGIONS=KR
+PLP_REGIONS=${QOO10_PLP_REGIONS:-"JP KR"}
+
+# 이번 실행의 시작일. 수집이 자정을 넘겨도 검증이 이 날짜 이후 행을 모두 센다.
+# spider 의 year_date 는 컨테이너 UTC 기준이다. 호스트가 KST 면 날짜가 하루 앞서
+# year_date >= RUN_DATE 가 0건이 되어 검증이 거짓 FAIL 한다 — UTC 로 맞춘다.
+RUN_DATE=${QOO10_RUN_DATE:-$(date -u +%F)}
+
+DRY_RUN=""
+FROM=""
+ONLY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY_RUN="--dry-run" ;;
+    --from)    FROM="${2:?--from 뒤에 단계 이름이 필요합니다}"; shift ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -*)        echo "모르는 옵션: $1" >&2; exit 2 ;;
+    *)         ONLY="$1" ;;
+  esac
+  shift
+done
+
+known_stage() {
+  for s in "${STAGES[@]}"; do [ "$s" = "$1" ] && return 0; done
+  echo "모르는 단계: $1 (가능: ${STAGES[*]})" >&2
+  return 1
+}
+[ -z "$ONLY" ] || known_stage "$ONLY"
+[ -z "$FROM" ] || known_stage "$FROM"
+
+compose_run() { docker compose --profile qoo10 run --rm "$@"; }
+psql_do() { docker compose exec -T db psql -v ON_ERROR_STOP=1 -U scrapyuser -d scrapydb -c "$1"; }
+verify() { "$PYTHON" scripts/verify_qoo10.py "$1" --since "$RUN_DATE"; }
+
+# $1 = 재시도 추가 옵션 (뒤에 붙어서 이긴다). 따옴표 없이 펼쳐야 해서 word split 의도적.
+# shellcheck disable=SC2086
+run_category() { compose_run scrapy_category scrapy crawl qoo10_category_spider \
+  -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_CATEGORY_OPTS:-} $1; }
+
+# shellcheck disable=SC2086
+run_plp() {
+  local region pid pids
+  for region in $PLP_REGIONS; do
+    pids=""
+    for pid in 0 1 2; do
+      compose_run scrapy_plp-0 scrapy crawl qoo10_plp_spider \
+        -a process_id="$pid" -a region="$region" \
+        -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_PLP_OPTS:-} $1 &
+      pids="$pids $!"
+    done
+    # 개별 wait 로 실패한 잡의 종료코드를 잡는다 (인자 없는 wait 는 항상 0)
+    for p in $pids; do wait "$p" || true; done
+  done
+}
+
+# $2 = all | missing. missing 은 523 으로 비어버린 셀러만 다시 긁고 중복을 정리한다.
+# shellcheck disable=SC2086
+run_sdp() { compose_run scrapy_sdp scrapy crawl qoo10_sdp_spider -a mode="$2" \
+  -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1; }
+
+# shellcheck disable=SC2086
+run_shop() { compose_run scrapy_qoo10_shop scrapy crawl qoo10_shop_spider \
+  -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1; }
+
+# 파이프라인에 ON CONFLICT 가 없다 → 그냥 다시 돌리면 같은 year_date 에 중복이 쌓인다.
+# 재수집 전에 이번 배치 행을 지워서 멱등하게 만든다. sdp 는 missing 모드가 알아서 정리.
+wipe() { psql_do "DELETE FROM $1 WHERE year_date >= '$RUN_DATE';"; }
+wipe_plp() {
+  local in_list
+  in_list=$(printf "'%s'," $PLP_REGIONS); in_list=${in_list%,}
+  psql_do "DELETE FROM qoo10_plp WHERE year_date >= '$RUN_DATE' AND region IN ($in_list);"
+}
+
+run_stage() {  # $1 = 단계, $2 = 재시도 옵션, $3 = 재시도 여부(1=재시도)
+  local retry="$3"
+  case "$1" in
+    category) if [ "$retry" = 1 ]; then wipe qoo10_categories; fi; run_category "$2" ;;
+    plp)      if [ "$retry" = 1 ]; then wipe_plp;               fi; run_plp      "$2" ;;
+    shop)     if [ "$retry" = 1 ]; then wipe qoo10_shop;       fi; run_shop     "$2" ;;
+    sdp)      if [ "$retry" = 1 ]; then run_sdp "$2" missing; else run_sdp "$2" all; fi ;;
+  esac
+}
+
+do_stage() {
+  local stage="$1" try=0 opts
+  echo "=== $stage ==="
+
+  if [ "$stage" = report ]; then
+    # report 는 자체적으로 0건이면 실패한다 (verify 대상 아님)
+    "$PYTHON" scripts/report_qoo10.py ${DRY_RUN:+"$DRY_RUN"}
+    return
+  fi
+
+  # 크롤 실패는 삼키고 verify 를 단일 판정자로 둔다
+  run_stage "$stage" "" 0 || true
+
+  until verify "$stage"; do
+    try=$((try + 1))
+    if [ "$try" -gt "${#RETRY_OPTS[@]}" ]; then
+      echo "!! $stage 검증 실패 — ${#RETRY_OPTS[@]}회 재시도 후 중단" >&2
+      return 1
+    fi
+    opts="${RETRY_OPTS[$((try - 1))]}"
+    echo "=== $stage 재시도 $try/${#RETRY_OPTS[@]} ($opts) ==="
+    run_stage "$stage" "$opts" 1 || true
+  done
+}
+
+docker compose up -d --build db
+
+if [ -n "$ONLY" ]; then
+  do_stage "$ONLY"
+  exit
+fi
+
+seen=0
+[ -n "$FROM" ] || seen=1
+for s in "${STAGES[@]}"; do
+  if [ "$s" = "$FROM" ]; then seen=1; fi
+  if [ "$seen" = 1 ]; then do_stage "$s"; fi
+done

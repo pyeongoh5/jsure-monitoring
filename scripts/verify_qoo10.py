@@ -1,0 +1,108 @@
+"""Qoo10 단계별 수집 결과 검증. 통과 exit 0 / 실패 exit 1.
+
+    python scripts/verify_qoo10.py sdp --since 2026-10-26
+
+--since 는 이번 실행의 시작일 (UTC). spider 의 year_date 가 컨테이너 UTC 기준이라
+호스트 로컬 날짜를 쓰면 KST 새벽에 하루 앞서서 0건으로 오판한다. 수집이 자정을 넘겨도 그 뒤 year_date 가
+모두 포함되도록 >= 로 비교한다. 생략하면 오늘.
+
+환경변수 (임계치):
+    QOO10_PLP_MIN_CAT_PCT   plp 가 돌아야 할 category3 커버리지 %  (default 90)
+    QOO10_SDP_MAX_NULL_PCT  sdp 에서 허용할 company NULL 비율 %    (default 10)
+    DATABASE_URL            (default: postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb)
+"""
+import os
+import sys
+from datetime import datetime, timezone
+
+import psycopg2
+
+DEFAULT_DSN = "postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb"
+REGIONS = ("JP", "KR")
+
+
+def check_category(cur, since):
+    cur.execute("SELECT count(*) FROM qoo10_categories WHERE year_date >= %s", (since,))
+    (n,) = cur.fetchone()
+    return n > 0, f"rows={n}"
+
+
+def check_plp(cur, since):
+    """region 별 행 수 + category3 커버리지.
+
+    playwright 타임아웃으로 카테고리가 통째로 빠져도 '행 > 0' 은 통과해버린다.
+    이번 배치 카테고리 수 대비 몇 %를 실제로 돌았는지로 본다.
+    """
+    min_pct = float(os.environ.get("QOO10_PLP_MIN_CAT_PCT", 90))
+
+    cur.execute(
+        "SELECT count(DISTINCT category3_code) FROM qoo10_categories WHERE year_date >= %s",
+        (since,),
+    )
+    (total_cats,) = cur.fetchone()
+
+    cur.execute(
+        "SELECT region, count(*), count(DISTINCT category3_code)"
+        "  FROM qoo10_plp WHERE year_date >= %s GROUP BY region",
+        (since,),
+    )
+    by = {r: (rows, cats) for r, rows, cats in cur.fetchall()}
+
+    ok, parts = True, [f"categories={total_cats}"]
+    for region in REGIONS:
+        rows, cats = by.get(region, (0, 0))
+        pct = 100.0 * cats / total_cats if total_cats else 0.0
+        if rows == 0 or pct < min_pct:
+            ok = False
+        parts.append(f"{region}: rows={rows} cat={cats} ({pct:.1f}%)")
+    return ok, f"{' / '.join(parts)} — 허용 {min_pct}% 이상"
+
+
+def check_sdp(cur, since):
+    max_null_pct = float(os.environ.get("QOO10_SDP_MAX_NULL_PCT", 10))
+    cur.execute(
+        "SELECT count(*), count(*) FILTER (WHERE company IS NULL),"
+        "       count(*) - count(DISTINCT url)"
+        "  FROM qoo10_sdp WHERE year_date >= %s",
+        (since,),
+    )
+    total, nulls, dups = cur.fetchone()
+    pct = 100.0 * nulls / total if total else 100.0
+    ok = total > 0 and pct <= max_null_pct and dups == 0
+    return ok, (f"rows={total} null={nulls} ({pct:.1f}% / 허용 {max_null_pct}%) dup={dups}")
+
+
+def check_shop(cur, since):
+    cur.execute("SELECT count(*) FROM qoo10_shop WHERE year_date >= %s", (since,))
+    (n,) = cur.fetchone()
+    return n > 0, f"rows={n}"
+
+
+CHECKS = {
+    "category": check_category,
+    "plp": check_plp,
+    "sdp": check_sdp,
+    "shop": check_shop,
+}
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] not in CHECKS:
+        sys.exit(f"사용법: verify_qoo10.py {{{'|'.join(CHECKS)}}} [--since YYYY-MM-DD]")
+    stage = argv[0]
+    since = (argv[argv.index("--since") + 1] if "--since" in argv
+             else datetime.now(timezone.utc).date().isoformat())
+
+    conn = psycopg2.connect(os.environ.get("DATABASE_URL", DEFAULT_DSN))
+    try:
+        ok, detail = CHECKS[stage](conn.cursor(), since)
+    finally:
+        conn.close()
+
+    print(f"[verify {stage}] {'OK' if ok else 'FAIL'} since={since} {detail}")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

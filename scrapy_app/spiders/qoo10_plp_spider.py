@@ -11,8 +11,6 @@ from scrapy_app.items.qoo10_plp_item import Qoo10PLPItem
 
 class Q10PLPSpider(Spider):
     name = "qoo10_plp_spider"
-    region = "JP"
-    query_string = f"?keywordArrLength=1&brand_keyword=&keyword_hist=&keyword=&within_keyword_auto_change=&sortType=SORT_RANK_POINT&dispType=LIST&flt_pri_idx=&filterDelivery=NNNNNANNNN&search_global_yn=&basis=&shipFromNation={region}&shipto=&SearchNationCode=&is_research_yn=Y&hid_keyword=&video_goods_yn=&coupon_filter_no=&gd_type=&drugs_type=&promotion_yn=&priceMin=&priceMax=&category_specific_kw_nos=&curPage=1&pageSize=40&partial=on&brandno=#anchor_detail_top"
     year_date = datetime.now().strftime("%Y-%m-%d")
     custom_settings = {
         "ITEM_PIPELINES": {
@@ -27,9 +25,11 @@ class Q10PLPSpider(Spider):
     }
 
 
-    def __init__(self, process_id=0, *args, **kwargs):
+    def __init__(self, process_id=0, region="JP", *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.process_id = int(process_id)
+        self.region = region
+        self.query_string = f"?keywordArrLength=1&brand_keyword=&keyword_hist=&keyword=&within_keyword_auto_change=&sortType=SORT_RANK_POINT&dispType=LIST&flt_pri_idx=&filterDelivery=NNNNNANNNN&search_global_yn=&basis=&shipFromNation={region}&shipto=&SearchNationCode=&is_research_yn=Y&hid_keyword=&video_goods_yn=&coupon_filter_no=&gd_type=&drugs_type=&promotion_yn=&priceMin=&priceMax=&category_specific_kw_nos=&curPage=1&pageSize=40&partial=on&brandno=#anchor_detail_top"
 
         self.CATEGORY_QUERY = f"""
             SELECT distinct url FROM qoo10_categories WHERE year_date = ( SELECT year_date FROM qoo10_categories ORDER BY year_date DESC LIMIT 1 ) AND MOD(id, 3) = {process_id};

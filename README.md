@@ -35,11 +35,36 @@ docker compose --profile rakuten-rate-limit up --build scrapy_rakuten_rate_limit
 
 > `--profile` 미지정 시 스파이더 서비스는 정의만 되어 있고 기동되지 않습니다.
 
+### 전체 자동화 (수집 → CSV → 메일)
+
+`./run_qoo10.sh` 한 번으로 Qoo10 체인 전체를 돌리고, 통합 조회 결과를 CSV로 뽑아 메일로 보냅니다.
+
+```bash
+./run_qoo10.sh              # 전체 실행 후 메일 발송
+./run_qoo10.sh --dry-run    # 메일 없이 CSV 까지만 (설정 확인용)
+```
+
+순서: `category` → `plp`(JP 3병렬 → KR 3병렬) → `sdp` → `shop` → `scripts/report_qoo10.py`.
+중간에 하나라도 실패하면 즉시 중단되고 메일은 나가지 않습니다.
+
+메일 설정은 레포 루트 `.env` (gitignore 됨):
+
+```bash
+GMAIL_USER=you@gmail.com
+GMAIL_APP_PASSWORD=xxxxxxxxxxxxxxxx   # Google 계정 → 보안 → 앱 비밀번호 (일반 비번 아님)
+MAIL_TO=a@example.com,b@example.com
+DATABASE_URL=postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb  # 생략 시 이 값
+```
+
+CSV는 `qoo10_report_YYYY-MM-DD.csv` 로 저장되며 `utf-8-sig` 로 써서 Excel에서 바로 열립니다
+(아래 pgAdmin 인코딩 수동 작업 불필요).
+
 ### 로컬 실행 (Scrapy CLI)
 ```bash
 # Qoo10
 scrapy crawl qoo10_category_spider
-scrapy crawl qoo10_plp_spider
+scrapy crawl qoo10_plp_spider                          # process_id=0, region=JP
+scrapy crawl qoo10_plp_spider -a process_id=1 -a region=KR
 scrapy crawl qoo10_sdp_spider
 scrapy crawl qoo10_shop_spider
 
@@ -123,6 +148,44 @@ CREATE TABLE qoo10_shop (
 
 `qoo10_plp` 최신 `year_date` 의 distinct seller 를 입력으로, 각 셀러의
 shop top 페이지에서 follower 수를 수집해 한 행씩 저장합니다.
+
+### `qoo10_sdp` 재수집 (523 차단 대응)
+
+Qoo10 은 과부하/차단 시 Akamai 에러 페이지를 **HTTP 200 으로** 내려줍니다.
+
+```html
+<div class="section_error_full"><strong>エラーが発生しました</strong> ... 523 Error</div>
+```
+
+상태코드가 200이라 Scrapy 재시도가 걸리지 않고, 셀렉터가 아무것도 못 찾은
+빈 item 이 그대로 저장돼 **`company` 가 NULL 인 행**이 쌓입니다. 2026-06-13 배치는
+80%, 2026-09-06 배치는 63% 가 이렇게 유실됐습니다.
+
+대응은 세 가지입니다.
+
+1. `middlewares/qoo10_block_middleware.py` — 본문에 `523 Error` / `section_error_full`
+   이 있으면 200이어도 재시도로 전환, 재시도 소진 시 `IgnoreRequest` 로 버립니다.
+2. 스파이더의 `custom_settings` 튜닝 — `DOWNLOAD_DELAY=1.0`,
+   `CONCURRENT_REQUESTS_PER_DOMAIN=2`, AUTOTHROTTLE 활성화.
+   **이 3개가 튜닝 노브입니다.** 여전히 막히면 delay 를 올리고 PER_DOMAIN 을 내리세요.
+3. `parse()` 에서 `.slr_info` 가 없으면 item 을 emit 하지 않습니다 (빈 행 방지).
+
+이미 NULL 로 저장된 행은 재수집 모드로 메웁니다.
+
+```bash
+scrapy crawl qoo10_sdp_spider                    # 전체 수집 (mode=all)
+scrapy crawl qoo10_sdp_spider -a mode=missing    # 실패분만 재수집
+```
+
+`mode=missing` 대상:
+- 최신 `qoo10_sdp` 배치에서 `company IS NULL` 인 셀러
+- 최신 `qoo10_plp` 에는 있는데 `qoo10_sdp` 행 자체가 없는 셀러
+
+재수집 행은 새 날짜가 아니라 **대상 배치의 `year_date` 로 저장**되고 (배치가 갈라지면
+통합 조회의 `MAX(year_date)` 가 깨지므로), 크롤 종료 시 같은 seller 의 낡은 NULL 행을
+삭제합니다. 따라서 몇 번을 돌려도 중복이 생기지 않습니다.
+
+`./run_qoo10.sh` 는 sdp 수집 직후 이 재수집 패스를 한 번 자동으로 실행합니다.
 
 ### Rakuten
 

@@ -40,3 +40,11 @@ htmlcov/
 .pytest_cache/
 
 pgdata/
+# env
+.env
+
+# 리포트 산출물
+qoo10_report_*.csv
+
+# Claude Code 로컬 권한 (머신별)
+.claude/settings.local.json
