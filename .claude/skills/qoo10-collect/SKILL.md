@@ -43,24 +43,36 @@ tail -f <log> | grep -E --line-buffered "^=== |\[verify |Traceback|!! "
 
 ## 멈춤(hang) 처리
 
-plp 는 프로세스 3개를 동시에 돌린다. 하나가 playwright 요청에 물려 영원히 안 끝나는 일이 실제로 있었다.
-스크립트가 두 겹으로 막는다 — **수동으로 `docker kill` 할 필요 없다.**
+plp 는 프로세스 3개를 동시에 돌린다. 하나가 playwright 에 물려 영원히 안 끝나는 일이 실제로 두 번 있었다.
 
-1. 모든 spider 에 `CLOSESPIDER_TIMEOUT_NO_ITEM` (plp/category/shop 300초, sdp 900초).
-   아이템이 한 건도 안 나온 채 그 시간이 지나면 spider 가 스스로 닫히고 컨테이너가 빠진다.
-   정상 plp 는 분당 수백~수천 건을 긁으니 5분 무수확은 고장이다.
-   sdp 는 523 차단 구간에서 재시도만 도느라 합법적으로 오래 비어 있을 수 있어 길게 잡았다.
-2. `wait "$p" || true` — 한 프로세스가 죽어도 나머지 단계가 계속 간다.
+**원인**: plp 요청 하나에 `PageMethod('evaluate', ...)` 가 50개 붙는다(`SCRAPY_PLAYWRIGHT_SCROLLS`).
+`PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT` 은 `page.goto()` 만 덮고, scrapy-playwright 0.0.44 는
+`DOWNLOAD_TIMEOUT` 도 `set_default_timeout` 도 쓰지 않는다. 그래서 evaluate 루프에는
+어떤 시간 제한도 없다. 페이지 JS 가 멈추면 다운로드가 영원히 안 끝난다.
 
-닫힌 프로세스의 몫은 verify 가 잡는다: plp 커버리지가 `QOO10_PLP_MIN_CAT_PCT` 아래면
-자동 재실행이 그 region 만 다시 긁는다.
+**`CLOSESPIDER_TIMEOUT_NO_ITEM` 만으로는 안 끊긴다.** 엔진은 닫기 전에 in-flight 요청을
+기다리는데 그 요청이 바로 물린 요청이다. 실측에서 closespider 가 300초마다 재발화하며
+40분이 지나도 컨테이너가 안 내려갔다. 로그에 이렇게 반복해서 찍힌다:
+
+```
+INFO: Closing spider since no items were produced in the last 300 seconds.   (13:03)
+INFO: Closing spider since no items were produced in the last 300 seconds.   (13:13)
+```
+
+그래서 세 겹으로 막는다:
+
+1. `CLOSESPIDER_TIMEOUT_NO_ITEM` (plp/category/shop 300초, sdp 900초) — 정상적으로 닫힐 수 있는
+   경우엔 이게 깔끔하게 끝낸다.
+2. **컨테이너 안 GNU `timeout -k 60 <N>`** — 1번이 안 먹을 때의 실질적 백스톱.
+   TERM 후 60초 뒤 KILL. scrapy 안에는 물린 다운로드를 취소할 훅이 없어서
+   프로세스를 소유한 계층에서 끊는 수밖에 없다.
+   `QOO10_PLP_MAX_SECONDS`(2h) / `QOO10_SDP_MAX_SECONDS`(6h) / `QOO10_STAGE_MAX_SECONDS`(1h)
+3. `wait "$p" || true` — 한 프로세스가 죽어도 나머지 단계가 계속 간다.
+
+KILL 되면 파이프라인의 `close_spider` 커밋이 안 돈다. plp/sdp 파이프라인은 100건마다
+커밋하므로 손실은 100행 미만이고, 그 몫은 verify 가 잡아 자동 재실행이 메운다.
 
 조절: `QOO10_NO_ITEM_TIMEOUT=600` / `QOO10_SDP_NO_ITEM_TIMEOUT=1200`
-
-로그에서 멈춤은 이렇게 보인다 (`0 pages/min` 이 연속):
-```
-INFO: Crawled 85 pages (at 0 pages/min), scraped 73714 items (at 0 items/min)
-```
 
 ## 재개 / 부분 실행
 

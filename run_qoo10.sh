@@ -36,6 +36,16 @@ RETRY_OPTS=(
 # 영원히 붙잡는 걸 막는다 — 정상 plp 는 분당 수백~수천 건을 긁는다.
 # ponytail: 워치독 대신 scrapy 기본 기능. 다른 프로세스 상태를 안 봐도 5분 무수확이면 고장이다.
 NO_ITEM_TIMEOUT=${QOO10_NO_ITEM_TIMEOUT:-300}
+
+# CLOSESPIDER 만으로는 부족하다. 엔진은 닫기 전에 in-flight 요청을 기다리는데,
+# 바로 그 요청이 물려 있으면 closespider 가 300초마다 재발화하며 영원히 안 끝난다
+# (실측: 40분간 종료 불가). scrapy-playwright 0.0.44 는 navigation timeout 만 걸고
+# playwright_page_methods(evaluate 50회) 에는 아무 제한이 없다 — scrapy 안에는
+# 물린 다운로드를 취소할 훅이 없어서 프로세스 레벨에서 끊는다.
+# ponytail: 컨테이너 안 GNU timeout. TERM 후 60초 뒤 KILL.
+PLP_MAX_SECONDS=${QOO10_PLP_MAX_SECONDS:-7200}
+SDP_MAX_SECONDS=${QOO10_SDP_MAX_SECONDS:-21600}
+STAGE_MAX_SECONDS=${QOO10_STAGE_MAX_SECONDS:-3600}
 # sdp 는 523 차단 구간에서 재시도만 도느라 합법적으로 오래 비어 있을 수 있다
 SDP_NO_ITEM_TIMEOUT=${QOO10_SDP_NO_ITEM_TIMEOUT:-900}
 
@@ -75,7 +85,7 @@ verify() { "$PYTHON" scripts/verify_qoo10.py "$1" --since "$RUN_DATE"; }
 
 # $1 = 재시도 추가 옵션 (뒤에 붙어서 이긴다). 따옴표 없이 펼쳐야 해서 word split 의도적.
 # shellcheck disable=SC2086
-run_category() { compose_run scrapy_category scrapy crawl qoo10_category_spider \
+run_category() { compose_run scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_CATEGORY_OPTS:-} $1; }
 
 # shellcheck disable=SC2086
@@ -84,7 +94,7 @@ run_plp() {
   for region in $PLP_REGIONS; do
     pids=""
     for pid in 0 1 2; do
-      compose_run scrapy_plp-0 scrapy crawl qoo10_plp_spider \
+      compose_run scrapy_plp-0 timeout -k 60 $PLP_MAX_SECONDS scrapy crawl qoo10_plp_spider \
         -a process_id="$pid" -a region="$region" \
         -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_PLP_OPTS:-} $1 &
       pids="$pids $!"
@@ -96,11 +106,11 @@ run_plp() {
 
 # $2 = all | missing. missing 은 523 으로 비어버린 셀러만 다시 긁고 중복을 정리한다.
 # shellcheck disable=SC2086
-run_sdp() { compose_run scrapy_sdp scrapy crawl qoo10_sdp_spider -a mode="$2" \
+run_sdp() { compose_run scrapy_sdp timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -a mode="$2" \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1; }
 
 # shellcheck disable=SC2086
-run_shop() { compose_run scrapy_qoo10_shop scrapy crawl qoo10_shop_spider \
+run_shop() { compose_run scrapy_qoo10_shop timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1; }
 
 # 파이프라인에 ON CONFLICT 가 없다 → 그냥 다시 돌리면 같은 year_date 에 중복이 쌓인다.
