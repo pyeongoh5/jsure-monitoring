@@ -9,6 +9,7 @@
 환경변수 (임계치):
     QOO10_PLP_MIN_CAT_PCT   plp 가 돌아야 할 category3 커버리지 %  (default 90)
     QOO10_SDP_MAX_NULL_PCT  sdp 에서 허용할 company NULL 비율 %    (default 10)
+    QOO10_SDP_MIN_COVER_PCT PLP 셀러 대비 sdp 커버리지 %           (default 95)
     DATABASE_URL            (default: postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb)
 """
 import os
@@ -59,7 +60,21 @@ def check_plp(cur, since):
 
 
 def check_sdp(cur, since):
+    """셀러 커버리지 + company NULL 비율 + url 중복.
+
+    NULL 비율만 보면 '적게 긁고 깨끗한' 결과가 통과해버린다. 실제로 수집이
+    중간에 끊겨 7619 중 6812 만 들어왔는데 OK 가 났다. PLP 셀러 수 대비
+    몇 %를 실제로 가져왔는지 같이 본다.
+    """
     max_null_pct = float(os.environ.get("QOO10_SDP_MAX_NULL_PCT", 10))
+    min_cover_pct = float(os.environ.get("QOO10_SDP_MIN_COVER_PCT", 95))
+
+    cur.execute(
+        "SELECT count(DISTINCT seller) FROM qoo10_plp WHERE year_date >= %s",
+        (since,),
+    )
+    (expected,) = cur.fetchone()
+
     cur.execute(
         "SELECT count(*), count(*) FILTER (WHERE company IS NULL),"
         "       count(*) - count(DISTINCT url)"
@@ -67,9 +82,12 @@ def check_sdp(cur, since):
         (since,),
     )
     total, nulls, dups = cur.fetchone()
-    pct = 100.0 * nulls / total if total else 100.0
-    ok = total > 0 and pct <= max_null_pct and dups == 0
-    return ok, (f"rows={total} null={nulls} ({pct:.1f}% / 허용 {max_null_pct}%) dup={dups}")
+    null_pct = 100.0 * nulls / total if total else 100.0
+    cover_pct = 100.0 * total / expected if expected else 0.0
+    ok = (total > 0 and null_pct <= max_null_pct and dups == 0
+          and cover_pct >= min_cover_pct)
+    return ok, (f"rows={total}/{expected} ({cover_pct:.1f}% / 최소 {min_cover_pct}%) "
+                f"null={nulls} ({null_pct:.1f}% / 허용 {max_null_pct}%) dup={dups}")
 
 
 def check_shop(cur, since):

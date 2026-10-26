@@ -51,13 +51,21 @@ def test_check_plp_coverage_below_threshold(monkeypatch):
 
 def test_check_sdp(monkeypatch):
     monkeypatch.setenv("QOO10_SDP_MAX_NULL_PCT", "10")
+    monkeypatch.setenv("QOO10_SDP_MIN_COVER_PCT", "95")
+    # 각 커서: [PLP 셀러 수], [(total, nulls, dups)]
+    def cur(total, nulls, dups, expected=1000):
+        return _Cur([(expected,)], [(total, nulls, dups)])
 
     # 523 차단으로 절반이 비었다
-    assert verify.check_sdp(_Cur([(1000, 500, 0)]), SINCE)[0] is False
-    # 임계치 이내
-    ok, detail = verify.check_sdp(_Cur([(1000, 100, 0)]), SINCE)
+    assert verify.check_sdp(cur(1000, 500, 0), SINCE)[0] is False
+    # 깨끗하고 충분히 긁었다
+    ok, detail = verify.check_sdp(cur(1000, 100, 0), SINCE)
     assert ok is True and "10.0%" in detail
     # 비율은 괜찮지만 url 중복이 남았다
-    assert verify.check_sdp(_Cur([(1000, 50, 3)]), SINCE)[0] is False
+    assert verify.check_sdp(cur(1000, 50, 3), SINCE)[0] is False
     # 0건을 0% 로 착각하지 않는다
-    assert verify.check_sdp(_Cur([(0, 0, 0)]), SINCE)[0] is False
+    assert verify.check_sdp(cur(0, 0, 0), SINCE)[0] is False
+    # 깨끗하지만 덜 긁었다 — 실제로 났던 오탐 (6812/7619 = 89.4%)
+    ok, detail = verify.check_sdp(cur(6812, 2, 0, expected=7619), SINCE)
+    assert ok is False, detail
+    assert "89.4%" in detail
