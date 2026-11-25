@@ -30,6 +30,9 @@ class Qoo10ShopSpider(Spider):
         "ITEM_PIPELINES": {
             "scrapy_app.pipelines.qoo10_shop_pipeline.Qoo10ShopPipeline": 300,
         },
+        "DOWNLOADER_MIDDLEWARES": {
+            "scrapy_app.middlewares.qoo10_block_middleware.Qoo10BlockMiddleware": 550,
+        },
         "CONCURRENT_REQUESTS": 32,
         "CONCURRENT_REQUESTS_PER_DOMAIN": 8,
         "DOWNLOAD_DELAY": 0,

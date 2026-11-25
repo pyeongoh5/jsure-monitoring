@@ -29,6 +29,18 @@ def is_block_page(body: bytes) -> bool:
 
 
 class Qoo10BlockMiddleware:
+    def process_request(self, request, spider):
+        """모든 요청을 브라우저로 보낸다.
+
+        2026-11 측정: 같은 시점에 plain HTTP 0/24(0%), playwright 8/8(100%).
+        Qoo10 가 브라우저 없는 요청을 523 으로 돌려준다. UA·TLS cipher·쿠키 재생
+        전부 효과 없었다 (차단은 요청 경로에 걸려 있다).
+
+        요청 지점이 start_requests/parse/parse_official 등으로 흩어져 있어
+        개별 meta 로 두면 새 요청이 조용히 plain 으로 나간다. 한 곳에서 건다.
+        """
+        request.meta.setdefault("playwright", True)
+
     def process_response(self, request, response, spider):
         if not is_block_page(response.body):
             return response
