@@ -192,7 +192,7 @@ class Q10PLPSpider(Spider):
             region=self.region,
         )
 
-        print("make_q10_item:", item.to_dict())
+        self.logger.debug(f"make_q10_item: {item.to_dict()}")
         return item
 
     def get_seller_name(self, href: str) -> str:

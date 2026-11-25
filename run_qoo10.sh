@@ -70,6 +70,10 @@ ABORT_NO_CSS="image,media,font,stylesheet"
 # 정상 프로세스는 분당 수천 건을 긁으므로 10분 무수확은 고장이다.
 PLP_IDLE_LIMIT=${QOO10_PLP_IDLE_LIMIT:-10}
 
+# DEBUG 로 두면 playwright 가 요청·abort 마다 2줄씩 찍어 20분에 200만줄이 되고
+# 백그라운드 실행이 출력량으로 죽는다. 워치독이 보는 logstats 는 INFO 라 남는다.
+LOG_LEVEL=${QOO10_LOG_LEVEL:-INFO}
+
 # 이번 실행의 시작일. 수집이 자정을 넘겨도 검증이 이 날짜 이후 행을 모두 센다.
 # spider 의 year_date 는 컨테이너 UTC 기준이다. 호스트가 KST 면 날짜가 하루 앞서
 # year_date >= RUN_DATE 가 0건이 되어 검증이 거짓 FAIL 한다 — UTC 로 맞춘다.
@@ -107,7 +111,7 @@ verify() { "$PYTHON" scripts/verify_qoo10.py "$1" --since "$RUN_DATE"; }
 
 # $1 = 재시도 추가 옵션 (뒤에 붙어서 이긴다). 따옴표 없이 펼쳐야 해서 word split 의도적.
 # shellcheck disable=SC2086
-run_category() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider \
+run_category() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider -s LOG_LEVEL=$LOG_LEVEL \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_CATEGORY_OPTS:-} $1; }
 
 # plp 컨테이너들을 감시하다가 멈춘 놈만 죽인다. 전부 끝나면 스스로 종료.
@@ -137,7 +141,7 @@ run_plp() {
     pids=""
     for pid in 0 1 2; do
       compose_run -e QOO10_ABORT_RESOURCES=image,media,font scrapy_plp-0 \
-        timeout -k 60 $PLP_MAX_SECONDS scrapy crawl qoo10_plp_spider \
+        timeout -k 60 $PLP_MAX_SECONDS scrapy crawl qoo10_plp_spider -s LOG_LEVEL=$LOG_LEVEL \
         -a process_id="$pid" -a region="$region" -a mode="$2" \
         -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_PLP_OPTS:-} $1 &
       pids="$pids $!"
@@ -150,11 +154,11 @@ run_plp() {
 
 # $2 = all | missing. missing 은 523 으로 비어버린 셀러만 다시 긁고 중복을 정리한다.
 # shellcheck disable=SC2086
-run_sdp() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_sdp timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -a mode="$2" \
+run_sdp() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_sdp timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -s LOG_LEVEL=$LOG_LEVEL -a mode="$2" \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1; }
 
 # shellcheck disable=SC2086
-run_shop() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_shop timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider \
+run_shop() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_shop timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider -s LOG_LEVEL=$LOG_LEVEL \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1; }
 
 # 파이프라인에 ON CONFLICT 가 없다 → 그냥 다시 돌리면 같은 year_date 에 중복이 쌓인다.
