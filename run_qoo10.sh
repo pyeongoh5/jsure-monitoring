@@ -25,6 +25,11 @@ PYTHON=python3
 
 STAGES=(category plp sdp shop report)
 
+# 재시도 상한. 수확이 있는 한 계속 가고, 수렴(행이 안 늚)하면 거기서 끝난다.
+# 3회 고정이던 시절 sdp 가 재시도당 1,500 셀러씩 긁다가 13,262 를 못 채우고
+# 중단됐다 — 진전이 있는데 횟수로 끊으면 안 된다.
+MAX_RETRY=${QOO10_MAX_RETRY:-30}
+
 # 검증 실패 시 단계를 이 순서로 느리게 다시 돌린다. 마지막까지 실패하면 중단.
 # ponytail: 산술 대신 리터럴 사다리. 노브가 늘면 그때 계산식으로.
 RETRY_OPTS=(
@@ -234,8 +239,8 @@ do_stage() {
   local before after
   until verify "$stage"; do
     try=$((try + 1))
-    if [ "$try" -gt "${#RETRY_OPTS[@]}" ]; then
-      echo "!! $stage 검증 실패 — ${#RETRY_OPTS[@]}회 재시도 후 중단" >&2
+    if [ "$try" -gt "$MAX_RETRY" ]; then
+      echo "!! $stage 검증 실패 — ${MAX_RETRY}회 재시도 후 중단" >&2
       return 1
     fi
     # 감속 사다리는 523 차단 대응이다. 차단이 아닌 멈춤에 감속을 쓰면 아이템
@@ -243,11 +248,13 @@ do_stage() {
     # 보장되는 루프가 된다 (plp·sdp 모두에서 실제로 겪었다).
     # 차단의 흔적은 sdp 의 company NULL 비율이다. 증거가 있을 때만 감속한다.
     if [ "$stage" = sdp ] && [ "$(sdp_null_pct)" -ge 2 ]; then
-      opts="${RETRY_OPTS[$((try - 1))]}"
+      local idx=$((try - 1))
+      [ "$idx" -lt "${#RETRY_OPTS[@]}" ] || idx=$(( ${#RETRY_OPTS[@]} - 1 ))
+      opts="${RETRY_OPTS[$idx]}"
     else
       opts=""
     fi
-    echo "=== $stage 재시도 $try/${#RETRY_OPTS[@]} (${opts:-설정 유지}) ==="
+    echo "=== $stage 재시도 $try/$MAX_RETRY (${opts:-설정 유지}) ==="
     before=$(stage_rows "$stage")
     run_stage "$stage" "$opts" 1 || true
     after=$(stage_rows "$stage")
