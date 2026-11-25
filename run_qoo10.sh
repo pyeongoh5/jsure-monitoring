@@ -52,6 +52,12 @@ SDP_NO_ITEM_TIMEOUT=${QOO10_SDP_NO_ITEM_TIMEOUT:-900}
 # plp 재개용. KR 만 다시 돌리고 싶으면 QOO10_PLP_REGIONS=KR
 PLP_REGIONS=${QOO10_PLP_REGIONS:-"JP KR"}
 
+# plp 를 뺀 단계는 stylesheet 까지 끊는다 (sdp 12건 기준 35.3s -> 32.0s).
+# plp 만 제외하는 이유: 스크롤 종료 판정이 getComputedStyle()/offsetHeight 를
+# 보기 때문에 CSS 를 끊으면 판정이 깨진다.
+# settings.py 의 기본값은 CSS 를 남기는 안전한 쪽이라 여기서 명시적으로 켠다.
+ABORT_NO_CSS="image,media,font,stylesheet"
+
 # 이번 실행의 시작일. 수집이 자정을 넘겨도 검증이 이 날짜 이후 행을 모두 센다.
 # spider 의 year_date 는 컨테이너 UTC 기준이다. 호스트가 KST 면 날짜가 하루 앞서
 # year_date >= RUN_DATE 가 0건이 되어 검증이 거짓 FAIL 한다 — UTC 로 맞춘다.
@@ -85,7 +91,7 @@ verify() { "$PYTHON" scripts/verify_qoo10.py "$1" --since "$RUN_DATE"; }
 
 # $1 = 재시도 추가 옵션 (뒤에 붙어서 이긴다). 따옴표 없이 펼쳐야 해서 word split 의도적.
 # shellcheck disable=SC2086
-run_category() { compose_run scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider \
+run_category() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_CATEGORY_OPTS:-} $1; }
 
 # shellcheck disable=SC2086
@@ -106,11 +112,11 @@ run_plp() {
 
 # $2 = all | missing. missing 은 523 으로 비어버린 셀러만 다시 긁고 중복을 정리한다.
 # shellcheck disable=SC2086
-run_sdp() { compose_run scrapy_sdp timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -a mode="$2" \
+run_sdp() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_sdp timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -a mode="$2" \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1; }
 
 # shellcheck disable=SC2086
-run_shop() { compose_run scrapy_qoo10_shop timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider \
+run_shop() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_shop timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1; }
 
 # 파이프라인에 ON CONFLICT 가 없다 → 그냥 다시 돌리면 같은 year_date 에 중복이 쌓인다.
