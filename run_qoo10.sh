@@ -117,7 +117,10 @@ run_category() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_categ
 # plp 컨테이너들을 감시하다가 멈춘 놈만 죽인다. 전부 끝나면 스스로 종료.
 plp_watchdog() {
   local c lines zeros
-  while [ -n "$(docker ps -q --filter name=scrapy_plp)" ]; do
+  # 컨테이너 존재를 루프 조건으로 쓰면 안 된다 — 기동 직후엔 아직 없어서
+  # 한 바퀴도 못 돌고 끝난다 (실제로 그래서 첫 실전에서 발화하지 않았다).
+  # run_plp 가 끝나면서 kill 해주므로 무한 루프로 둔다.
+  while true; do
     sleep 60
     for c in $(docker ps -q --filter name=scrapy_plp); do
       # logstats 는 60초마다 'at N items/min' 을 찍는다. 마지막 N줄이 전부 0이면 멈춤.
