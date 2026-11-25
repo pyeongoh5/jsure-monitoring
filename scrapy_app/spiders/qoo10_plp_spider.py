@@ -25,8 +25,11 @@ class Q10PLPSpider(Spider):
     }
 
 
-    def __init__(self, process_id=0, region="JP", *args, **kwargs):
+    def __init__(self, process_id=0, region="JP", mode="all", *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if mode not in ("all", "missing"):
+            raise ValueError(f"mode 는 'all' 또는 'missing' 이어야 합니다: {mode!r}")
+        self.mode = mode
         self.process_id = int(process_id)
         self.region = region
         self.query_string = f"?keywordArrLength=1&brand_keyword=&keyword_hist=&keyword=&within_keyword_auto_change=&sortType=SORT_RANK_POINT&dispType=LIST&flt_pri_idx=&filterDelivery=NNNNNANNNN&search_global_yn=&basis=&shipFromNation={region}&shipto=&SearchNationCode=&is_research_yn=Y&hid_keyword=&video_goods_yn=&coupon_filter_no=&gd_type=&drugs_type=&promotion_yn=&priceMin=&priceMax=&category_specific_kw_nos=&curPage=1&pageSize=40&partial=on&brandno=#anchor_detail_top"
@@ -35,27 +38,32 @@ class Q10PLPSpider(Spider):
             SELECT distinct url FROM qoo10_categories WHERE year_date = ( SELECT year_date FROM qoo10_categories ORDER BY year_date DESC LIMIT 1 ) AND MOD(id, 3) = {process_id};
         """
 
+        # mode=missing 용. 이번 배치에서 아직 안 긁힌 카테고리만 돌려준다.
+        # 멈춘 프로세스를 죽여도 전체를 wipe 하지 않고 빈 구멍만 메우기 위함.
+        # collected 에 year_date 필터가 빠져 있었다 — 과거 배치에서 수집된
+        # 카테고리를 '이미 됨' 으로 쳐서 영영 건너뛰는 버그였다.
+        # 샤딩 기준이 본 쿼리(MOD(id,3))와 다르지만 세 프로세스의 합집합이
+        # 전체를 덮으므로 구멍 메우기에는 문제없다.
         self.CATEGORY_MISSING_QUERY = f"""
-        WITH target AS (
+        WITH batch AS (
+            SELECT year_date FROM qoo10_categories ORDER BY year_date DESC LIMIT 1
+        ),
+        target AS (
             SELECT DISTINCT category3_code, url
-            FROM qoo10_categories
-            WHERE year_date = (
-                SELECT year_date
-                FROM qoo10_categories
-                ORDER BY year_date DESC
-                LIMIT 1
-            )
-            AND MOD(category3_code::int, 3) = {self.process_id}
+              FROM qoo10_categories, batch
+             WHERE qoo10_categories.year_date = batch.year_date
+               AND MOD(category3_code::bigint, 3) = {self.process_id}
         ),
         collected AS (
             SELECT DISTINCT category3_code
-            FROM qoo10_plp where region = '{self.region}'
+              FROM qoo10_plp, batch
+             WHERE region = '{self.region}'
+               AND qoo10_plp.year_date = batch.year_date
         )
-        SELECT distinct t.url
-        FROM target t
-        LEFT JOIN collected c
-               ON t.category3_code = c.category3_code
-        WHERE c.category3_code IS NULL;
+        SELECT DISTINCT t.url
+          FROM target t
+          LEFT JOIN collected c ON t.category3_code = c.category3_code
+         WHERE c.category3_code IS NULL;
         """
 
     def make_q10_url(self, base_url):
@@ -68,12 +76,11 @@ class Q10PLPSpider(Spider):
     def get_categories_from_db(self):
         conn = PostgreSQLConnection().connect()
         cur = conn.cursor()
-        cur.execute(self.CATEGORY_QUERY)
-        # cur.execute(self.CATEGORY_MISSING_QUERY)
-        # print("query: ", self.CATEGORY_MISSING_QUERY)
+        sql = self.CATEGORY_MISSING_QUERY if self.mode == "missing" else self.CATEGORY_QUERY
+        cur.execute(sql)
         result = cur.fetchall()
+        self.logger.info(f"카테고리 {len(result)}건 (mode={self.mode}, process_id={self.process_id})")
         return result
-        # return [['https://www.qoo10.jp/cat/120000025/220000204/320001875']]
 
     def _build_requests(self, base_url):
         detect_mode = os.environ.get('SCRAPY_PLAYWRIGHT_DETECT_MODE', 'visible')

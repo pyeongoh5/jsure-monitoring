@@ -4,6 +4,7 @@
 #   ./run_qoo10.sh --dry-run      메일 없이 CSV 까지
 #   ./run_qoo10.sh sdp            한 단계만
 #   ./run_qoo10.sh --from sdp     그 단계부터 끝까지 (재개)
+#   ./run_qoo10.sh plp --resume   이미 수집된 건 두고 빠진 것만 (plp/sdp 는 mode=missing)
 #
 # 수집 속도는 scrapy 설정을 그대로 넘긴다 (cmdline 이 spider custom_settings 를 이긴다).
 # 비워두면 각 spider 의 하드코딩 값이 기본값으로 쓰인다.
@@ -63,6 +64,12 @@ PLP_REGIONS=${QOO10_PLP_REGIONS:-"JP KR"}
 # settings.py 의 기본값은 CSS 를 남기는 안전한 쪽이라 여기서 명시적으로 켠다.
 ABORT_NO_CSS="image,media,font,stylesheet"
 
+# plp 프로세스가 이 분수만큼 연속으로 아이템 0건이면 그 컨테이너만 죽인다.
+# CLOSESPIDER 는 닫으라는 신호만 보내고, 엔진은 물린 in-flight 요청을 기다리느라
+# 종료를 못 한다 (실측 3회 모두 그랬다). 컨테이너를 죽이는 게 유일한 탈출구다.
+# 정상 프로세스는 분당 수천 건을 긁으므로 10분 무수확은 고장이다.
+PLP_IDLE_LIMIT=${QOO10_PLP_IDLE_LIMIT:-10}
+
 # 이번 실행의 시작일. 수집이 자정을 넘겨도 검증이 이 날짜 이후 행을 모두 센다.
 # spider 의 year_date 는 컨테이너 UTC 기준이다. 호스트가 KST 면 날짜가 하루 앞서
 # year_date >= RUN_DATE 가 0건이 되어 검증이 거짓 FAIL 한다 — UTC 로 맞춘다.
@@ -71,9 +78,13 @@ RUN_DATE=${QOO10_RUN_DATE:-$(date -u +%F)}
 DRY_RUN=""
 FROM=""
 ONLY=""
+# 첫 시도부터 missing 모드로. 중단된 수집을 이어갈 때 쓴다 (plp/sdp 만 해당).
+# 없으면 첫 시도가 mode=all 이라 이미 들어간 행과 중복된다.
+RESUME=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN="--dry-run" ;;
+    --resume)  RESUME=1 ;;
     --from)    FROM="${2:?--from 뒤에 단계 이름이 필요합니다}"; shift ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     -*)        echo "모르는 옵션: $1" >&2; exit 2 ;;
@@ -99,20 +110,42 @@ verify() { "$PYTHON" scripts/verify_qoo10.py "$1" --since "$RUN_DATE"; }
 run_category() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_CATEGORY_OPTS:-} $1; }
 
+# plp 컨테이너들을 감시하다가 멈춘 놈만 죽인다. 전부 끝나면 스스로 종료.
+plp_watchdog() {
+  local c lines zeros
+  while [ -n "$(docker ps -q --filter name=scrapy_plp)" ]; do
+    sleep 60
+    for c in $(docker ps -q --filter name=scrapy_plp); do
+      # logstats 는 60초마다 'at N items/min' 을 찍는다. 마지막 N줄이 전부 0이면 멈춤.
+      lines=$(docker logs --tail 600 "$c" 2>&1 | grep -o "at [0-9]* items/min" | tail -"$PLP_IDLE_LIMIT")
+      [ "$(printf '%s\n' "$lines" | grep -c .)" = "$PLP_IDLE_LIMIT" ] || continue
+      zeros=$(printf '%s\n' "$lines" | grep -c "at 0 items/min")
+      if [ "$zeros" = "$PLP_IDLE_LIMIT" ]; then
+        echo "!! plp 워치독: ${PLP_IDLE_LIMIT}분 무수확 → 컨테이너 종료 ($c)" >&2
+        docker kill "$c" >/dev/null 2>&1 || true
+      fi
+    done
+  done
+}
+
+# $1 = 재시도 추가 옵션, $2 = all | missing
 # shellcheck disable=SC2086
 run_plp() {
-  local region pid pids
+  local region pid pids wd
+  plp_watchdog & wd=$!
   for region in $PLP_REGIONS; do
     pids=""
     for pid in 0 1 2; do
-      compose_run scrapy_plp-0 timeout -k 60 $PLP_MAX_SECONDS scrapy crawl qoo10_plp_spider \
-        -a process_id="$pid" -a region="$region" \
+      compose_run -e QOO10_ABORT_RESOURCES=image,media,font scrapy_plp-0 \
+        timeout -k 60 $PLP_MAX_SECONDS scrapy crawl qoo10_plp_spider \
+        -a process_id="$pid" -a region="$region" -a mode="$2" \
         -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_PLP_OPTS:-} $1 &
       pids="$pids $!"
     done
     # 개별 wait 로 실패한 잡의 종료코드를 잡는다 (인자 없는 wait 는 항상 0)
     for p in $pids; do wait "$p" || true; done
   done
+  kill "$wd" 2>/dev/null || true
 }
 
 # $2 = all | missing. missing 은 523 으로 비어버린 셀러만 다시 긁고 중복을 정리한다.
@@ -127,19 +160,15 @@ run_shop() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_sho
 # 파이프라인에 ON CONFLICT 가 없다 → 그냥 다시 돌리면 같은 year_date 에 중복이 쌓인다.
 # 재수집 전에 이번 배치 행을 지워서 멱등하게 만든다. sdp 는 missing 모드가 알아서 정리.
 wipe() { psql_do "DELETE FROM $1 WHERE year_date >= '$RUN_DATE';"; }
-wipe_plp() {
-  local in_list
-  in_list=$(printf "'%s'," $PLP_REGIONS); in_list=${in_list%,}
-  psql_do "DELETE FROM qoo10_plp WHERE year_date >= '$RUN_DATE' AND region IN ($in_list);"
-}
-
 run_stage() {  # $1 = 단계, $2 = 재시도 옵션, $3 = 재시도 여부(1=재시도)
   local retry="$3"
   case "$1" in
     category) if [ "$retry" = 1 ]; then wipe qoo10_categories; fi; run_category "$2" ;;
-    plp)      if [ "$retry" = 1 ]; then wipe_plp;               fi; run_plp      "$2" ;;
+    # plp 재시도는 wipe 하지 않는다. 멈춘 프로세스 하나 때문에 멀쩡한
+    # 두 프로세스의 몇 시간치까지 버리게 된다 — 빈 카테고리만 메운다.
+    plp)      if [ "$retry" = 1 ] || [ "$RESUME" = 1 ]; then run_plp "$2" missing; else run_plp "$2" all; fi ;;
     shop)     if [ "$retry" = 1 ]; then wipe qoo10_shop;       fi; run_shop     "$2" ;;
-    sdp)      if [ "$retry" = 1 ]; then run_sdp "$2" missing; else run_sdp "$2" all; fi ;;
+    sdp)      if [ "$retry" = 1 ] || [ "$RESUME" = 1 ]; then run_sdp "$2" missing; else run_sdp "$2" all; fi ;;
   esac
 }
 
