@@ -74,6 +74,8 @@ ABORT_NO_CSS="image,media,font,stylesheet"
 # 정상 프로세스는 분당 수천 건을 긁으므로 10분 무수확은 고장이다.
 # 워치독은 CLOSESPIDER 보다 뒤에 와야 한다. 앞서면 정상 작업을 먼저 죽인다.
 PLP_IDLE_LIMIT=${QOO10_PLP_IDLE_LIMIT:-35}
+# sdp·shop 은 셀러당 즉시 아이템이 나온다 (실측 19~24 items/min). 10분 무수확은 고장.
+IDLE_LIMIT=${QOO10_IDLE_LIMIT:-10}
 
 # DEBUG 로 두면 playwright 가 요청·abort 마다 2줄씩 찍어 20분에 200만줄이 되고
 # 백그라운드 실행이 출력량으로 죽는다. 워치독이 보는 logstats 는 INFO 라 남는다.
@@ -130,21 +132,21 @@ stage_rows() {
 run_category() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider -s LOG_LEVEL=$LOG_LEVEL \
   -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_CATEGORY_OPTS:-} $1; }
 
-# plp 컨테이너들을 감시하다가 멈춘 놈만 죽인다. 전부 끝나면 스스로 종료.
-plp_watchdog() {
-  local c lines zeros
-  # 컨테이너 존재를 루프 조건으로 쓰면 안 된다 — 기동 직후엔 아직 없어서
-  # 한 바퀴도 못 돌고 끝난다 (실제로 그래서 첫 실전에서 발화하지 않았다).
-  # run_plp 가 끝나면서 kill 해주므로 무한 루프로 둔다.
+# 멈춘 컨테이너만 죽인다. CLOSESPIDER 는 닫으라는 신호만 보내고 엔진은 물린
+# in-flight 요청을 기다리느라 종료하지 못하므로, 컨테이너를 죽이는 게 유일한
+# 탈출구다. plp·sdp 모두에서 반복 관측됐다 (scrapy-playwright 전반의 성질).
+# $1 = 컨테이너 이름 필터, $2 = 무수확 한계(분). 호출자가 kill 한다.
+stage_watchdog() {
+  local filter="$1" limit="$2" c lines zeros
   while true; do
     sleep 60
-    for c in $(docker ps -q --filter name=scrapy_plp); do
+    for c in $(docker ps -q --filter name="$filter"); do
       # logstats 는 60초마다 'at N items/min' 을 찍는다. 마지막 N줄이 전부 0이면 멈춤.
-      lines=$(docker logs --tail 600 "$c" 2>&1 | grep -o "at [0-9]* items/min" | tail -"$PLP_IDLE_LIMIT")
-      [ "$(printf '%s\n' "$lines" | grep -c .)" = "$PLP_IDLE_LIMIT" ] || continue
+      lines=$(docker logs --tail 600 "$c" 2>&1 | grep -o "at [0-9]* items/min" | tail -"$limit")
+      [ "$(printf '%s\n' "$lines" | grep -c .)" = "$limit" ] || continue
       zeros=$(printf '%s\n' "$lines" | grep -c "at 0 items/min")
-      if [ "$zeros" = "$PLP_IDLE_LIMIT" ]; then
-        echo "!! plp 워치독: ${PLP_IDLE_LIMIT}분 무수확 → 컨테이너 종료 ($c)" >&2
+      if [ "$zeros" = "$limit" ]; then
+        echo "!! 워치독: ${limit}분 무수확 → 컨테이너 종료 ($filter $c)" >&2
         docker kill "$c" >/dev/null 2>&1 || true
       fi
     done
@@ -155,7 +157,7 @@ plp_watchdog() {
 # shellcheck disable=SC2086
 run_plp() {
   local region pid pids wd
-  plp_watchdog & wd=$!
+  stage_watchdog scrapy_plp "$PLP_IDLE_LIMIT" & wd=$!
   for region in $PLP_REGIONS; do
     pids=""
     for pid in 0 1 2; do
@@ -173,12 +175,24 @@ run_plp() {
 
 # $2 = all | missing. missing 은 523 으로 비어버린 셀러만 다시 긁고 중복을 정리한다.
 # shellcheck disable=SC2086
-run_sdp() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_sdp timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -s LOG_LEVEL=$LOG_LEVEL -a mode="$2" \
-  -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1; }
+run_sdp() {
+  local wd
+  stage_watchdog scrapy_sdp "$IDLE_LIMIT" & wd=$!
+  compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_sdp \
+    timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -s LOG_LEVEL=$LOG_LEVEL \
+    -a mode="$2" -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1 || true
+  kill "$wd" 2>/dev/null || true
+}
 
 # shellcheck disable=SC2086
-run_shop() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_shop timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider -s LOG_LEVEL=$LOG_LEVEL \
-  -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1; }
+run_shop() {
+  local wd
+  stage_watchdog scrapy_qoo10_shop "$IDLE_LIMIT" & wd=$!
+  compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_shop \
+    timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider -s LOG_LEVEL=$LOG_LEVEL \
+    -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1 || true
+  kill "$wd" 2>/dev/null || true
+}
 
 # 파이프라인에 ON CONFLICT 가 없다 → 그냥 다시 돌리면 같은 year_date 에 중복이 쌓인다.
 # 재수집 전에 이번 배치 행을 지워서 멱등하게 만든다. sdp 는 missing 모드가 알아서 정리.
