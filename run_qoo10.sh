@@ -43,9 +43,14 @@ NO_ITEM_TIMEOUT=${QOO10_NO_ITEM_TIMEOUT:-300}
 # playwright_page_methods(evaluate 50회) 에는 아무 제한이 없다 — scrapy 안에는
 # 물린 다운로드를 취소할 훅이 없어서 프로세스 레벨에서 끊는다.
 # ponytail: 컨테이너 안 GNU timeout. TERM 후 60초 뒤 KILL.
-PLP_MAX_SECONDS=${QOO10_PLP_MAX_SECONDS:-7200}
-SDP_MAX_SECONDS=${QOO10_SDP_MAX_SECONDS:-21600}
-STAGE_MAX_SECONDS=${QOO10_STAGE_MAX_SECONDS:-3600}
+# 대분류 5종(소분류 1551) 기준. 프로세스당 카테고리 517개 × 실측 16~20초 = 약 2.9h,
+# sdp 는 브라우저 경유 20.6 셀러/분, shop 은 약 0.86 req/s 가 근거다.
+# 이건 '멈춤 감지'가 아니라 그게 실패했을 때의 백스톱이다 (멈춤은
+# CLOSESPIDER_TIMEOUT_NO_ITEM 이 잡는다). 그래서 넉넉하게 잡는다 —
+# 짧게 잡으면 정상 수집이 완주 전에 잘려 재시도까지 전부 날아간다.
+PLP_MAX_SECONDS=${QOO10_PLP_MAX_SECONDS:-18000}
+SDP_MAX_SECONDS=${QOO10_SDP_MAX_SECONDS:-86400}
+STAGE_MAX_SECONDS=${QOO10_STAGE_MAX_SECONDS:-21600}
 # sdp 는 523 차단 구간에서 재시도만 도느라 합법적으로 오래 비어 있을 수 있다
 SDP_NO_ITEM_TIMEOUT=${QOO10_SDP_NO_ITEM_TIMEOUT:-900}
 
