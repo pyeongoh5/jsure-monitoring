@@ -57,7 +57,9 @@ PLP_MAX_SECONDS=${QOO10_PLP_MAX_SECONDS:-18000}
 SDP_MAX_SECONDS=${QOO10_SDP_MAX_SECONDS:-86400}
 STAGE_MAX_SECONDS=${QOO10_STAGE_MAX_SECONDS:-21600}
 # sdp 는 523 차단 구간에서 재시도만 도느라 합법적으로 오래 비어 있을 수 있다
-SDP_NO_ITEM_TIMEOUT=${QOO10_SDP_NO_ITEM_TIMEOUT:-900}
+# sdp 는 셀러당 아이템이 즉시 나온다 (실측 19~24 items/min). 900초를 기다리면
+# 멈춤 1회당 15분을 버리고, 13,000 셀러 동안 수십 번 멈추면 대기만 수 시간이 된다.
+SDP_NO_ITEM_TIMEOUT=${QOO10_SDP_NO_ITEM_TIMEOUT:-180}
 
 # plp 재개용. KR 만 다시 돌리고 싶으면 QOO10_PLP_REGIONS=KR
 PLP_REGIONS=${QOO10_PLP_REGIONS:-"JP KR"}
@@ -75,7 +77,7 @@ ABORT_NO_CSS="image,media,font,stylesheet"
 # 워치독은 CLOSESPIDER 보다 뒤에 와야 한다. 앞서면 정상 작업을 먼저 죽인다.
 PLP_IDLE_LIMIT=${QOO10_PLP_IDLE_LIMIT:-35}
 # sdp·shop 은 셀러당 즉시 아이템이 나온다 (실측 19~24 items/min). 10분 무수확은 고장.
-IDLE_LIMIT=${QOO10_IDLE_LIMIT:-10}
+IDLE_LIMIT=${QOO10_IDLE_LIMIT:-5}
 
 # DEBUG 로 두면 playwright 가 요청·abort 마다 2줄씩 찍어 20분에 200만줄이 되고
 # 백그라운드 실행이 출력량으로 죽는다. 워치독이 보는 logstats 는 INFO 라 남는다.
@@ -115,6 +117,13 @@ known_stage() {
 compose_run() { docker compose --profile qoo10 run --rm "$@"; }
 psql_do() { docker compose exec -T db psql -v ON_ERROR_STOP=1 -U scrapyuser -d scrapydb -c "$1"; }
 verify() { "$PYTHON" scripts/verify_qoo10.py "$1" --since "$RUN_DATE"; }
+
+# sdp 의 company NULL 비율(%). 523 차단의 흔적이다 — 차단 페이지가 재시도를
+# 뚫고 저장되면 company 가 빈 행이 남는다. 정수로 반환한다.
+sdp_null_pct() {
+  psql_do "SELECT COALESCE((100 * count(*) FILTER (WHERE company IS NULL) / NULLIF(count(*),0))::int, 0) FROM qoo10_sdp WHERE year_date >= '"'"'$RUN_DATE'"'"';" 2>/dev/null \
+    | tr -dc '"'"'0-9\n'"'"' | grep -m1 '"'"'[0-9]'"'"' || echo 0
+}
 
 # 단계별 이번 배치 행 수. 재시도가 수확을 냈는지 판단하는 데 쓴다.
 stage_rows() {
@@ -229,10 +238,15 @@ do_stage() {
       echo "!! $stage 검증 실패 — ${#RETRY_OPTS[@]}회 재시도 후 중단" >&2
       return 1
     fi
-    # 감속 사다리는 523 차단(sdp)용이다. plp 의 실패 모드는 멈춤이라
-    # 느리게 돌리면 아이템 간격이 더 벌어져 no-item 타임아웃이 확실히 걸린다 —
-    # 재시도할수록 실패가 보장되는 루프가 된다. plp 는 같은 설정으로 다시 돌린다.
-    if [ "$stage" = plp ]; then opts=""; else opts="${RETRY_OPTS[$((try - 1))]}"; fi
+    # 감속 사다리는 523 차단 대응이다. 차단이 아닌 멈춤에 감속을 쓰면 아이템
+    # 간격이 더 벌어져 no-item 타임아웃이 확실히 걸리고, 재시도할수록 실패가
+    # 보장되는 루프가 된다 (plp·sdp 모두에서 실제로 겪었다).
+    # 차단의 흔적은 sdp 의 company NULL 비율이다. 증거가 있을 때만 감속한다.
+    if [ "$stage" = sdp ] && [ "$(sdp_null_pct)" -ge 2 ]; then
+      opts="${RETRY_OPTS[$((try - 1))]}"
+    else
+      opts=""
+    fi
     echo "=== $stage 재시도 $try/${#RETRY_OPTS[@]} (${opts:-설정 유지}) ==="
     before=$(stage_rows "$stage")
     run_stage "$stage" "$opts" 1 || true
