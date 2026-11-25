@@ -76,6 +76,7 @@ class Q10PLPSpider(Spider):
                     category2_code = href.split("/")[-1]
 
                     meta = {
+                        "main_category": main_name,
                         "category1_code": category1_code,
                         "category1_name": category1_name,
                         "category2_code": category2_code,
@@ -96,6 +97,7 @@ class Q10PLPSpider(Spider):
 
             item = Qoo10CategoryItem(year_date=self.year_date)
             item.of(
+                main_category=meta.get("main_category"),
                 category1_code=meta.get("category1_code"),
                 category1_name=meta.get("category1_name"),
                 category2_code=meta.get("category2_code"),

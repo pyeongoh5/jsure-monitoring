@@ -21,6 +21,7 @@ class Qoo10CategoryPipeline:
             "INSERT INTO qoo10_categories ("
             "gathered_at, "
             "year_date, "
+            "main_category, "
             "category1_code, "
             "category1_name, "
             "category2_code, "
@@ -28,9 +29,10 @@ class Qoo10CategoryPipeline:
             "category3_code, "
             "category3_name, "
             "url) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ",
             (obj.get("gathered_at"),
              obj.get("year_date"),
+             obj.get("main_category"),
              obj.get("category1_code"),
              obj.get("category1_name"),
              obj.get("category2_code"),

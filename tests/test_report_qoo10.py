@@ -14,8 +14,8 @@ spec.loader.exec_module(report)
 class _Cur:
     description = [type("C", (), {"name": "seller"}), type("C", (), {"name": "follower_cnt"})]
 
-    def execute(self, q):
-        self.q = q
+    def execute(self, q, params=None):
+        self.q, self.params = q, params
 
     def fetchall(self):
         return [("샵A", 100), ("shopB", None)]
@@ -71,7 +71,7 @@ def test_send_mail_builds_attachment(tmp_path, monkeypatch):
     monkeypatch.setenv("GMAIL_APP_PASSWORD", "pw")
     monkeypatch.setenv("MAIL_TO", "a@x.com, b@x.com")
 
-    report.send_mail(path, 2, "2026-09-06")
+    report.send_mail([(path, 2)], 2, "2026-09-06")
 
     msg = sent["msg"]
     assert sent["host"] == ("smtp.gmail.com", 465)
@@ -81,3 +81,38 @@ def test_send_mail_builds_attachment(tmp_path, monkeypatch):
     att = list(msg.iter_attachments())
     assert len(att) == 1
     assert att[0].get_filename() == "qoo10_report_2026-09-06.csv"
+
+
+def test_main_fails_when_a_main_category_is_empty(tmp_path, monkeypatch, capsys):
+    """대분류 하나가 통째로 비면 '적게 긁고 깨끗한' 결과가 통과하면 안 된다."""
+    monkeypatch.chdir(tmp_path)
+    empty_for = list(report.MAIN_CATEGORIES)[2]
+    monkeypatch.setattr(report, "write_csv",
+                        lambda path, main=None: 0 if main == empty_for else 5)
+    sent = []
+    monkeypatch.setattr(report, "send_mail", lambda *a: sent.append(a))
+
+    with pytest.raises(SystemExit) as e:
+        report.main()
+
+    assert empty_for in str(e.value)
+    assert sent == []
+
+
+def test_main_writes_one_csv_per_main_category(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def fake(path, main=None):
+        calls.append((path, main))
+        return 3
+
+    monkeypatch.setattr(report, "write_csv", fake)
+    monkeypatch.setattr(report, "send_mail", lambda paths, n, today: None)
+    monkeypatch.setenv("MAIL_TO", "a@x.com")   # main() 이 발송 후 출력에 쓴다
+
+    report.main()
+
+    assert [m for _, m in calls] == list(report.MAIN_CATEGORIES)
+    for path, main in calls:
+        assert report.MAIN_CATEGORIES[main] in path

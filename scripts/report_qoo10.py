@@ -1,7 +1,11 @@
-"""Qoo10 통합 조회 결과를 CSV 로 뽑아 메일로 보낸다.
+"""Qoo10 통합 조회 결과를 대분류별 CSV 로 뽑아 메일로 보낸다.
 
     python scripts/report_qoo10.py            # CSV 생성 + 메일 발송
     python scripts/report_qoo10.py --dry-run  # CSV 만 생성 (발송 안 함)
+
+대분류 귀속은 셀러 -> plp.category3_code -> qoo10_categories.main_category 로
+따라간다. sdp/shop 은 셀러 단위라 대분류 정보가 없기 때문이다. 한 셀러가 여러
+대분류에 상품을 올렸으면 해당 대분류 CSV 에 모두 등장한다.
 
 환경변수:
     DATABASE_URL         (default: postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb)
@@ -19,8 +23,12 @@ from email.message import EmailMessage
 import psycopg2
 
 # README '통합 조회 쿼리 / Qoo10' 와 동일
+# README '통합 조회 쿼리 / Qoo10' 와 동일 + 대분류 귀속
 QUERY = """
-WITH sdp AS (
+WITH latest_sdp AS (SELECT MAX(year_date) yd FROM qoo10_sdp),
+latest_plp AS (SELECT MAX(year_date) yd FROM qoo10_plp),
+latest_cat AS (SELECT MAX(year_date) yd FROM qoo10_categories),
+sdp AS (
     SELECT s.*,
            split_part(regexp_replace(s.url, '/$', ''), '/',
                       regexp_count(regexp_replace(s.url, '/$', ''), '/') + 1) AS seller,
@@ -28,30 +36,49 @@ WITH sdp AS (
                || split_part(regexp_replace(s.url, '/$', ''), '/',
                              regexp_count(regexp_replace(s.url, '/$', ''), '/') + 1)
                || '/' AS shop_url
-      FROM qoo10_sdp s
-     WHERE s.year_date = (SELECT MAX(year_date) FROM qoo10_sdp)
+      FROM qoo10_sdp s, latest_sdp
+     WHERE s.year_date = latest_sdp.yd
 ),
 shop AS (
     SELECT DISTINCT ON (seller) seller, follower_cnt
-      FROM qoo10_shop
+      FROM qoo10_shop, latest_sdp
      WHERE year_date = (SELECT MAX(year_date) FROM qoo10_shop)
      ORDER BY seller, follower_cnt DESC NULLS LAST
+),
+seller_main AS (
+    SELECT DISTINCT p.seller, c.main_category
+      FROM qoo10_plp p, latest_plp, latest_cat
+      JOIN qoo10_categories c
+        ON c.category3_code = p.category3_code
+     WHERE p.year_date = latest_plp.yd
+       AND c.year_date = latest_cat.yd
+       AND c.main_category IS NOT NULL
 )
 SELECT sdp.*, shop.follower_cnt
   FROM sdp
+  JOIN seller_main m ON m.seller = sdp.seller AND m.main_category = %(main)s
   LEFT JOIN shop ON shop.seller = sdp.seller
  ORDER BY shop.follower_cnt DESC NULLS LAST;
 """
 
+# 파일명에 쓸 라틴 슬러그. 일본어 파일명은 메일/OS 간 깨지기 쉽다.
+MAIN_CATEGORIES = {
+    "ビューティー・コスメ": "beauty",
+    "レディースファッション": "ladies-fashion",
+    "サプリ・ダイエット": "supplement-diet",
+    "日用品・生活": "daily-goods",
+    "食品・ドラッグストア": "food-drugstore",
+}
+
 DEFAULT_DSN = "postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb"
 
 
-def write_csv(path):
+def write_csv(path, main_category=None):
     """쿼리를 돌려 path 에 CSV 를 쓰고 행 수를 반환. Excel 대비 utf-8-sig."""
     conn = psycopg2.connect(os.environ.get("DATABASE_URL", DEFAULT_DSN))
     try:
         cur = conn.cursor()
-        cur.execute(QUERY)
+        cur.execute(QUERY, {"main": main_category})
         rows = cur.fetchall()
         header = [c.name for c in cur.description]
     finally:
@@ -64,7 +91,7 @@ def write_csv(path):
     return len(rows)
 
 
-def send_mail(path, row_count, today):
+def send_mail(paths, row_count, today):
     user = os.environ["GMAIL_USER"]
     password = os.environ["GMAIL_APP_PASSWORD"]
     to = [addr.strip() for addr in os.environ["MAIL_TO"].split(",") if addr.strip()]
@@ -73,11 +100,13 @@ def send_mail(path, row_count, today):
     msg["Subject"] = f"[Qoo10] 수집 결과 {today}"
     msg["From"] = user
     msg["To"] = ", ".join(to)
-    msg.set_content(f"수집일자: {today}\n행 수: {row_count}\n\n첨부 CSV 확인 바랍니다.")
+    lines = "\n".join(f"  {os.path.basename(p)}: {n}행" for p, n in paths)
+    msg.set_content(f"수집일자: {today}\n총 행 수: {row_count}\n\n대분류별:\n{lines}\n\n첨부 CSV 확인 바랍니다.")
 
-    with open(path, "rb") as f:
-        msg.add_attachment(f.read(), maintype="text", subtype="csv",
-                           filename=os.path.basename(path))
+    for path, _ in paths:
+        with open(path, "rb") as f:
+            msg.add_attachment(f.read(), maintype="text", subtype="csv",
+                               filename=os.path.basename(path))
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
         smtp.login(user, password)
@@ -86,20 +115,28 @@ def send_mail(path, row_count, today):
 
 def main():
     today = date.today().isoformat()
-    path = f"qoo10_report_{today}.csv"
 
-    row_count = write_csv(path)
-    print(f"wrote {path} ({row_count} rows)")
+    paths, empty = [], []
+    for name, slug in MAIN_CATEGORIES.items():
+        path = f"qoo10_report_{today}_{slug}.csv"
+        n = write_csv(path, name)
+        print(f"wrote {path} ({n} rows) <- {name}")
+        paths.append((path, n))
+        if n == 0:
+            empty.append(name)
 
-    # 0건은 dry-run 에서도 실패로 본다 — report 단계의 검증 역할을 겸한다
-    if row_count == 0:
-        sys.exit("행이 0건입니다. 수집이 정상인지 확인하세요.")
+    row_count = sum(n for _, n in paths)
+
+    # 0건은 dry-run 에서도 실패로 본다 — report 단계의 검증 역할을 겸한다.
+    # 대분류 하나라도 비면 그 대분류 수집이 통째로 빠진 것이다.
+    if empty:
+        sys.exit(f"행이 0건인 대분류가 있습니다: {empty}. 수집이 정상인지 확인하세요.")
 
     if "--dry-run" in sys.argv:
         print("dry-run: 메일 발송 생략")
         return
 
-    send_mail(path, row_count, today)
+    send_mail(paths, row_count, today)
     print(f"sent to {os.environ['MAIL_TO']}")
 
 

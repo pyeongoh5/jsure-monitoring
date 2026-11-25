@@ -2,6 +2,7 @@ from scrapy_app.items.base_item import BaseItem
 
 
 class Qoo10CategoryItem(BaseItem):
+    main_category: str | None = None
     category1_code: str | None = None
     category1_name: str | None = None
     category2_code: str | None = None
@@ -14,6 +15,7 @@ class Qoo10CategoryItem(BaseItem):
         super().__init__(year_date=year_date)
 
     def of(self,
+            main_category: str | None = None,
             category1_code: str | None = None,
             category1_name: str | None = None,
             category2_code: str | None = None,
@@ -22,6 +24,7 @@ class Qoo10CategoryItem(BaseItem):
             category3_name: str | None = None,
             url: str | None = None
         ):
+        self.main_category = main_category
         self.category1_code = category1_code
         self.category1_name = category1_name
         self.category2_code = category2_code
@@ -35,6 +38,7 @@ class Qoo10CategoryItem(BaseItem):
         return {
             "gathered_at": self.gathered_at,
             "year_date": self.year_date,
+            "main_category": self.main_category,
             "category1_code": self.category1_code,
             "category1_name": self.category1_name,
             "category2_code": self.category2_code,
