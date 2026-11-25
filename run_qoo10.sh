@@ -37,6 +37,10 @@ RETRY_OPTS=(
 # 영원히 붙잡는 걸 막는다 — 정상 plp 는 분당 수백~수천 건을 긁는다.
 # ponytail: 워치독 대신 scrapy 기본 기능. 다른 프로세스 상태를 안 봐도 5분 무수확이면 고장이다.
 NO_ITEM_TIMEOUT=${QOO10_NO_ITEM_TIMEOUT:-300}
+# plp 는 작업 단위가 분 단위다 — 페이지당 evaluate 50회 x 1.2초 = 최소 60초이고
+# 아이템은 그게 다 끝나야 한꺼번에 나온다. 300초로 두면 기동 구간의 정상 작업이
+# 잘린다 (실측: KR 이 시작 5분 만에 closespider 로 닫혔다).
+PLP_NO_ITEM_TIMEOUT=${QOO10_PLP_NO_ITEM_TIMEOUT:-1800}
 
 # CLOSESPIDER 만으로는 부족하다. 엔진은 닫기 전에 in-flight 요청을 기다리는데,
 # 바로 그 요청이 물려 있으면 closespider 가 300초마다 재발화하며 영원히 안 끝난다
@@ -68,7 +72,8 @@ ABORT_NO_CSS="image,media,font,stylesheet"
 # CLOSESPIDER 는 닫으라는 신호만 보내고, 엔진은 물린 in-flight 요청을 기다리느라
 # 종료를 못 한다 (실측 3회 모두 그랬다). 컨테이너를 죽이는 게 유일한 탈출구다.
 # 정상 프로세스는 분당 수천 건을 긁으므로 10분 무수확은 고장이다.
-PLP_IDLE_LIMIT=${QOO10_PLP_IDLE_LIMIT:-10}
+# 워치독은 CLOSESPIDER 보다 뒤에 와야 한다. 앞서면 정상 작업을 먼저 죽인다.
+PLP_IDLE_LIMIT=${QOO10_PLP_IDLE_LIMIT:-35}
 
 # DEBUG 로 두면 playwright 가 요청·abort 마다 2줄씩 찍어 20분에 200만줄이 되고
 # 백그라운드 실행이 출력량으로 죽는다. 워치독이 보는 logstats 는 INFO 라 남는다.
@@ -146,7 +151,7 @@ run_plp() {
       compose_run -e QOO10_ABORT_RESOURCES=image,media,font scrapy_plp-0 \
         timeout -k 60 $PLP_MAX_SECONDS scrapy crawl qoo10_plp_spider -s LOG_LEVEL=$LOG_LEVEL \
         -a process_id="$pid" -a region="$region" -a mode="$2" \
-        -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_PLP_OPTS:-} $1 &
+        -s CLOSESPIDER_TIMEOUT_NO_ITEM=$PLP_NO_ITEM_TIMEOUT ${QOO10_PLP_OPTS:-} $1 &
       pids="$pids $!"
     done
     # 개별 wait 로 실패한 잡의 종료코드를 잡는다 (인자 없는 wait 는 항상 0)
@@ -198,8 +203,11 @@ do_stage() {
       echo "!! $stage 검증 실패 — ${#RETRY_OPTS[@]}회 재시도 후 중단" >&2
       return 1
     fi
-    opts="${RETRY_OPTS[$((try - 1))]}"
-    echo "=== $stage 재시도 $try/${#RETRY_OPTS[@]} ($opts) ==="
+    # 감속 사다리는 523 차단(sdp)용이다. plp 의 실패 모드는 멈춤이라
+    # 느리게 돌리면 아이템 간격이 더 벌어져 no-item 타임아웃이 확실히 걸린다 —
+    # 재시도할수록 실패가 보장되는 루프가 된다. plp 는 같은 설정으로 다시 돌린다.
+    if [ "$stage" = plp ]; then opts=""; else opts="${RETRY_OPTS[$((try - 1))]}"; fi
+    echo "=== $stage 재시도 $try/${#RETRY_OPTS[@]} (${opts:-설정 유지}) ==="
     run_stage "$stage" "$opts" 1 || true
   done
 }
