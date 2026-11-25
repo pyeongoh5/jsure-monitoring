@@ -8,6 +8,7 @@
 
 환경변수 (임계치):
     QOO10_PLP_MIN_CAT_PCT   plp 가 돌아야 할 category3 커버리지 %  (default 90)
+    QOO10_PLP_STRICT_REGIONS 커버리지 기준을 적용할 region (default JP)
     QOO10_SDP_MAX_NULL_PCT  sdp 에서 허용할 company NULL 비율 %    (default 10)
     QOO10_SDP_MIN_COVER_PCT PLP 셀러 대비 sdp 커버리지 %           (default 95)
     DATABASE_URL            (default: postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb)
@@ -31,10 +32,17 @@ def check_category(cur, since):
 def check_plp(cur, since):
     """region 별 행 수 + category3 커버리지.
 
-    playwright 타임아웃으로 카테고리가 통째로 빠져도 '행 > 0' 은 통과해버린다.
-    이번 배치 카테고리 수 대비 몇 %를 실제로 돌았는지로 본다.
+    playwright 타임아웃으로 카테고리가 통째로 빠져도 '행 > 0' 은 통과해버리므로
+    커버리지를 본다. 단 커버리지 기준은 JP 에만 적용한다 —
+
+    KR 은 shipFromNation=KR 필터 때문에 한국발송 상품이 아예 없는 카테고리가
+    많고, 그런 카테고리는 크롤해도 0건이라 행이 생기지 않는다. 직접 확인한
+    예: 카테고리 300002268 이 JP 88개 / KR 0개(목록 요소 자체가 없고 '검색
+    결과 없음'). 달성 가능한 KR 커버리지는 대분류 구성에 따라 달라져 사전에
+    알 수 없으므로 임계치를 들이대면 도달 불가능한 목표를 쫓게 된다.
     """
     min_pct = float(os.environ.get("QOO10_PLP_MIN_CAT_PCT", 90))
+    strict = os.environ.get("QOO10_PLP_STRICT_REGIONS", "JP").split(",")
 
     cur.execute(
         "SELECT count(DISTINCT category3_code) FROM qoo10_categories WHERE year_date >= %s",
@@ -53,10 +61,16 @@ def check_plp(cur, since):
     for region in REGIONS:
         rows, cats = by.get(region, (0, 0))
         pct = 100.0 * cats / total_cats if total_cats else 0.0
-        if rows == 0 or pct < min_pct:
-            ok = False
-        parts.append(f"{region}: rows={rows} cat={cats} ({pct:.1f}%)")
-    return ok, f"{' / '.join(parts)} — 허용 {min_pct}% 이상"
+        if region in strict:
+            if rows == 0 or pct < min_pct:
+                ok = False
+            note = f"≥{min_pct:.0f}%"
+        else:
+            if rows == 0:
+                ok = False
+            note = "행>0만"
+        parts.append(f"{region}: rows={rows} cat={cats} ({pct:.1f}%, {note})")
+    return ok, " / ".join(parts)
 
 
 def check_sdp(cur, since):

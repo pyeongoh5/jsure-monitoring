@@ -34,8 +34,24 @@ def test_check_category(rows, ok):
 
 
 def test_check_plp_region_missing():
-    # KR 이 통째로 없다
+    # KR 이 통째로 없다 — 행 0 은 region 무관하게 실패
     cur = _Cur([(100,)], [("JP", 5000, 100)])
+    assert verify.check_plp(cur, SINCE)[0] is False
+
+
+def test_check_plp_kr_low_coverage_is_not_a_failure(monkeypatch):
+    """KR 은 한국발송 상품이 없는 카테고리가 많아 커버리지 상한이 낮다.
+    실측: 카테고리 300002268 이 JP 88개 / KR 0개."""
+    monkeypatch.setenv("QOO10_PLP_MIN_CAT_PCT", "90")
+    cur = _Cur([(1551,)], [("JP", 1555793, 1544), ("KR", 350200, 838)])
+    ok, detail = verify.check_plp(cur, SINCE)
+    assert ok is True, detail
+    assert "54.0%" in detail
+
+
+def test_check_plp_jp_low_coverage_still_fails(monkeypatch):
+    monkeypatch.setenv("QOO10_PLP_MIN_CAT_PCT", "90")
+    cur = _Cur([(1551,)], [("JP", 500000, 800), ("KR", 350200, 838)])
     assert verify.check_plp(cur, SINCE)[0] is False
 
 
