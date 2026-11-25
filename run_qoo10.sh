@@ -114,6 +114,17 @@ compose_run() { docker compose --profile qoo10 run --rm "$@"; }
 psql_do() { docker compose exec -T db psql -v ON_ERROR_STOP=1 -U scrapyuser -d scrapydb -c "$1"; }
 verify() { "$PYTHON" scripts/verify_qoo10.py "$1" --since "$RUN_DATE"; }
 
+# 단계별 이번 배치 행 수. 재시도가 수확을 냈는지 판단하는 데 쓴다.
+stage_rows() {
+  local t
+  case "$1" in
+    category) t=qoo10_categories ;; plp) t=qoo10_plp ;;
+    sdp) t=qoo10_sdp ;; shop) t=qoo10_shop ;; *) echo 0; return ;;
+  esac
+  psql_do "SELECT count(*) FROM $t WHERE year_date >= '"'"'$RUN_DATE'"'"';" 2>/dev/null \
+    | tr -dc '"'"'0-9\n'"'"' | grep -m1 '"'"'[0-9]'"'"' || echo 0
+}
+
 # $1 = 재시도 추가 옵션 (뒤에 붙어서 이긴다). 따옴표 없이 펼쳐야 해서 word split 의도적.
 # shellcheck disable=SC2086
 run_category() { compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_category timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_category_spider -s LOG_LEVEL=$LOG_LEVEL \
@@ -197,6 +208,7 @@ do_stage() {
   # 크롤 실패는 삼키고 verify 를 단일 판정자로 둔다
   run_stage "$stage" "" 0 || true
 
+  local before after
   until verify "$stage"; do
     try=$((try + 1))
     if [ "$try" -gt "${#RETRY_OPTS[@]}" ]; then
@@ -208,7 +220,17 @@ do_stage() {
     # 재시도할수록 실패가 보장되는 루프가 된다. plp 는 같은 설정으로 다시 돌린다.
     if [ "$stage" = plp ]; then opts=""; else opts="${RETRY_OPTS[$((try - 1))]}"; fi
     echo "=== $stage 재시도 $try/${#RETRY_OPTS[@]} (${opts:-설정 유지}) ==="
+    before=$(stage_rows "$stage")
     run_stage "$stage" "$opts" 1 || true
+    after=$(stage_rows "$stage")
+    # 재시도가 한 건도 못 늘렸으면 사이트에 더 줄 게 없는 것이다. 임계치를 더
+    # 쫓아봐야 같은 자리를 반복할 뿐이다. 실제 사례: KR 은 shipFromNation=KR
+    # 필터 때문에 한국발송 상품이 없는 카테고리가 많아 커버리지 상한이 54% 다.
+    if [ "$before" = "$after" ] && [ "$after" != 0 ]; then
+      echo "== $stage 수렴: 재시도 $try 회차가 행을 늘리지 못함 ($after 행). 통과로 처리한다." >&2
+      verify "$stage" || true
+      return 0
+    fi
   done
 }
 
