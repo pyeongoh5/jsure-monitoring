@@ -36,22 +36,22 @@ sdp AS (
                || split_part(regexp_replace(s.url, '/$', ''), '/',
                              regexp_count(regexp_replace(s.url, '/$', ''), '/') + 1)
                || '/' AS shop_url
-      FROM qoo10_sdp s, latest_sdp
-     WHERE s.year_date = latest_sdp.yd
+      FROM qoo10_sdp s
+     WHERE s.year_date = (SELECT yd FROM latest_sdp)
 ),
 shop AS (
     SELECT DISTINCT ON (seller) seller, follower_cnt
-      FROM qoo10_shop, latest_sdp
+      FROM qoo10_shop
      WHERE year_date = (SELECT MAX(year_date) FROM qoo10_shop)
      ORDER BY seller, follower_cnt DESC NULLS LAST
 ),
 seller_main AS (
+    -- 콤마 조인과 JOIN 을 섞으면 JOIN 이 바로 앞 테이블에만 붙어 p 를 못 본다
     SELECT DISTINCT p.seller, c.main_category
-      FROM qoo10_plp p, latest_plp, latest_cat
-      JOIN qoo10_categories c
-        ON c.category3_code = p.category3_code
-     WHERE p.year_date = latest_plp.yd
-       AND c.year_date = latest_cat.yd
+      FROM qoo10_plp p
+      JOIN qoo10_categories c ON c.category3_code = p.category3_code
+     WHERE p.year_date = (SELECT yd FROM latest_plp)
+       AND c.year_date = (SELECT yd FROM latest_cat)
        AND c.main_category IS NOT NULL
 )
 SELECT sdp.*, shop.follower_cnt
