@@ -37,16 +37,20 @@ def test_check_shop_all_null_is_a_failure(monkeypatch):
     """errback 이 남긴 NULL 행이 '수집됨' 으로 통과하면 안 된다.
     실측: 1,013행 중 992행 NULL (성공 21건)."""
     monkeypatch.setenv("QOO10_SHOP_MAX_NULL_PCT", "20")
-    cur = _Cur([(13262,)], [(13262, 12992)])
+    cur = _Cur([(13262,)], [(13262, 13262, 12992)])
     assert verify.check_shop(cur, SINCE)[0] is False
 
-    # 정상: 커버리지 충분하고 NULL 적음
-    cur = _Cur([(13262,)], [(13259, 500)])
+    # 정상: 커버리지 충분하고 NULL 적고 중복 없음
+    cur = _Cur([(13262,)], [(13259, 13259, 500)])
     ok, detail = verify.check_shop(cur, SINCE)
     assert ok is True, detail
 
     # 커버리지 미달
-    cur = _Cur([(13262,)], [(1013, 20)])
+    cur = _Cur([(13262,)], [(1013, 1013, 20)])
+    assert verify.check_shop(cur, SINCE)[0] is False
+
+    # 같은 셀러가 두 행 — 행 기준으로는 100% 를 넘겨 통과해버린다
+    cur = _Cur([(14791,)], [(14791, 15072, 579)])
     assert verify.check_shop(cur, SINCE)[0] is False
 
 

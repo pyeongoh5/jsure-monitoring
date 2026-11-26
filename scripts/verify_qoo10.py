@@ -120,16 +120,21 @@ def check_shop(cur, since):
     )
     (expected,) = cur.fetchone()
 
+    # 커버리지는 행이 아니라 고유 셀러로 센다. 재수집이 같은 셀러에 두 행을
+    # 남기면 행 기준으로는 101.9% 같은 값이 나와 중복을 못 걸러낸다.
     cur.execute(
-        "SELECT count(*), count(*) FILTER (WHERE follower_cnt IS NULL)"
+        "SELECT count(DISTINCT seller), count(*),"
+        "       count(*) FILTER (WHERE follower_cnt IS NULL)"
         "  FROM qoo10_shop WHERE year_date >= %s",
         (since,),
     )
-    total, nulls = cur.fetchone()
+    sellers, total, nulls = cur.fetchone()
+    dups = total - sellers
     null_pct = 100.0 * nulls / total if total else 100.0
-    cover_pct = 100.0 * total / expected if expected else 0.0
-    ok = total > 0 and null_pct <= max_null_pct and cover_pct >= 95.0
-    return ok, (f"rows={total}/{expected} ({cover_pct:.1f}%) "
+    cover_pct = 100.0 * sellers / expected if expected else 0.0
+    ok = (sellers > 0 and null_pct <= max_null_pct
+          and cover_pct >= 95.0 and dups == 0)
+    return ok, (f"sellers={sellers}/{expected} ({cover_pct:.1f}%) dup={dups} "
                 f"follower NULL={nulls} ({null_pct:.1f}% / 허용 {max_null_pct}%)")
 
 
