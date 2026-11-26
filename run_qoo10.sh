@@ -173,7 +173,7 @@ run_plp() {
     for pid in 0 1 2; do
       compose_run -e QOO10_ABORT_RESOURCES=image,media,font scrapy_plp-0 \
         timeout -k 60 $PLP_MAX_SECONDS scrapy crawl qoo10_plp_spider -s LOG_LEVEL=$LOG_LEVEL \
-        -a process_id="$pid" -a region="$region" -a mode="$2" \
+        -a process_id="$pid" -a region="$region" -a mode="$2" -a year_date="$RUN_DATE" \
         -s CLOSESPIDER_TIMEOUT_NO_ITEM=$PLP_NO_ITEM_TIMEOUT ${QOO10_PLP_OPTS:-} $1 &
       pids="$pids $!"
     done
@@ -190,7 +190,7 @@ run_sdp() {
   stage_watchdog scrapy_sdp "$IDLE_LIMIT" & wd=$!
   compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_sdp \
     timeout -k 60 $SDP_MAX_SECONDS scrapy crawl qoo10_sdp_spider -s LOG_LEVEL=$LOG_LEVEL \
-    -a mode="$2" -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1 || true
+    -a mode="$2" -a year_date="$RUN_DATE" -s CLOSESPIDER_TIMEOUT_NO_ITEM=$SDP_NO_ITEM_TIMEOUT ${QOO10_SDP_OPTS:-} $1 || true
   kill "$wd" 2>/dev/null || true
 }
 
@@ -200,7 +200,7 @@ run_shop() {
   stage_watchdog scrapy_qoo10_shop "$IDLE_LIMIT" & wd=$!
   compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_shop \
     timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider -s LOG_LEVEL=$LOG_LEVEL \
-    -a mode="$2" -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1 || true
+    -a mode="$2" -a year_date="$RUN_DATE" -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1 || true
   kill "$wd" 2>/dev/null || true
 }
 

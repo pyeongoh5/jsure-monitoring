@@ -75,10 +75,16 @@ class Qoo10ShopSpider(Spider):
          WHERE g.seller IS NULL;
     """
 
-    def __init__(self, mode="all", *args, **kwargs):
+    def __init__(self, mode="all", year_date=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if mode not in ("all", "missing"):
             raise ValueError(f"mode 는 'all' 또는 'missing' 이어야 합니다: {mode!r}")
+        # year_date 는 클래스 속성이라 임포트 시점(컨테이너 UTC)으로 굳는다.
+        # 긴 수집이 UTC 자정을 넘기면 같은 배치가 두 날짜로 쪼개지고,
+        # missing 쿼리가 배치 날짜만 보므로 방금 수집한 것을 계속 미수집으로
+        # 재크롤한다 (실측: KR 156,760행 중 고유 조합 38,392 = 4배 중복).
+        if year_date:
+            self.year_date = year_date
         self.mode = mode
 
     def make_shop_url(self, seller: str) -> str:
