@@ -39,6 +39,11 @@ class Qoo10ShopSpider(Spider):
         "CONCURRENT_REQUESTS": 8,
         "CONCURRENT_REQUESTS_PER_DOMAIN": 4,
         "PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT": 60000,
+        # 컨텍스트/페이지 상한이 없으면 브라우저가 일정 수 뒤로 새 페이지를 못 만들고
+        # (plp 에서 Target.createTarget: Not supported 로 관측) 이후 전부 타임아웃된다.
+        # 실측: 상한 없이 성공 21건 뒤 전멸. plp 는 같은 상한으로 수천 페이지를 버텼다.
+        "PLAYWRIGHT_MAX_CONTEXTS": 4,
+        "PLAYWRIGHT_MAX_PAGES_PER_CONTEXT": 4,
         "DOWNLOAD_DELAY": 0.25,
         "RANDOMIZE_DOWNLOAD_DELAY": True,
         "RETRY_ENABLED": True,
@@ -53,13 +58,37 @@ class Qoo10ShopSpider(Spider):
          WHERE year_date = (SELECT MAX(year_date) FROM qoo10_plp);
     """
 
+    # mode=missing: 이번 배치에서 아직 follower_cnt 를 못 받은 셀러만.
+    # 멈춤으로 중간에 끊겨도 전체를 다시 긁지 않기 위함 (sdp 와 같은 구조).
+    SELLER_MISSING_QUERY = """
+        WITH target AS (
+            SELECT DISTINCT seller FROM qoo10_plp
+             WHERE year_date = (SELECT MAX(year_date) FROM qoo10_plp)
+        ),
+        got AS (
+            SELECT DISTINCT seller FROM qoo10_shop
+             WHERE year_date = (SELECT MAX(year_date) FROM qoo10_shop)
+               AND follower_cnt IS NOT NULL
+        )
+        SELECT t.seller FROM target t
+          LEFT JOIN got g ON g.seller = t.seller
+         WHERE g.seller IS NULL;
+    """
+
+    def __init__(self, mode="all", *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if mode not in ("all", "missing"):
+            raise ValueError(f"mode 는 'all' 또는 'missing' 이어야 합니다: {mode!r}")
+        self.mode = mode
+
     def make_shop_url(self, seller: str) -> str:
         return f"{self.base_url}{seller}/"
 
     def get_sellers_from_db(self):
         conn = PostgreSQLConnection().connect()
         cur = conn.cursor()
-        cur.execute(self.SELLER_QUERY)
+        sql = self.SELLER_MISSING_QUERY if self.mode == 'missing' else self.SELLER_QUERY
+        cur.execute(sql)
         rows = cur.fetchall()
         cur.close()
         conn.close()
@@ -67,7 +96,7 @@ class Qoo10ShopSpider(Spider):
 
     def start_requests(self):
         sellers = self.get_sellers_from_db()
-        self.logger.info(f"sellers: {len(sellers)}")
+        self.logger.info(f"sellers: {len(sellers)} (mode={self.mode})")
         for seller in sellers:
             url = self.make_shop_url(seller)
             yield Request(
@@ -95,11 +124,16 @@ class Qoo10ShopSpider(Spider):
         yield self.make_item(seller=seller, shop_url=shop_url, follower_cnt=follower_cnt)
 
     def errback_shop(self, failure):
-        meta = failure.request.meta
-        seller = meta.get("seller")
-        shop_url = meta.get("shop_url")
+        """실패는 행을 남기지 않는다.
+
+        전에는 follower_cnt=NULL 행을 저장했는데, 그러면 (1) 실패가 '수집됨' 으로
+        보이고 (2) 아이템이 계속 나오는 셈이라 CLOSESPIDER_TIMEOUT_NO_ITEM 과
+        워치독이 영영 발화하지 않아 멈춤을 자동 복구할 수 없었다.
+        행을 안 남기면 mode=missing 이 다음 회차에 다시 집어간다.
+        """
+        seller = failure.request.meta.get("seller")
+        self.crawler.stats.inc_value("qoo10_shop/request_failed")
         self.logger.warning(f"shop top error seller={seller}: {failure.value!r}")
-        yield self.make_item(seller=seller, shop_url=shop_url, follower_cnt=None)
 
     def make_item(
         self,

@@ -204,7 +204,7 @@ run_shop() {
   stage_watchdog scrapy_qoo10_shop "$IDLE_LIMIT" & wd=$!
   compose_run -e QOO10_ABORT_RESOURCES=$ABORT_NO_CSS scrapy_qoo10_shop \
     timeout -k 60 $STAGE_MAX_SECONDS scrapy crawl qoo10_shop_spider -s LOG_LEVEL=$LOG_LEVEL \
-    -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1 || true
+    -a mode="$2" -s CLOSESPIDER_TIMEOUT_NO_ITEM=$NO_ITEM_TIMEOUT ${QOO10_SHOP_OPTS:-} $1 || true
   kill "$wd" 2>/dev/null || true
 }
 
@@ -218,7 +218,8 @@ run_stage() {  # $1 = 단계, $2 = 재시도 옵션, $3 = 재시도 여부(1=재
     # plp 재시도는 wipe 하지 않는다. 멈춘 프로세스 하나 때문에 멀쩡한
     # 두 프로세스의 몇 시간치까지 버리게 된다 — 빈 카테고리만 메운다.
     plp)      if [ "$retry" = 1 ] || [ "$RESUME" = 1 ]; then run_plp "$2" missing; else run_plp "$2" all; fi ;;
-    shop)     if [ "$retry" = 1 ]; then wipe qoo10_shop;       fi; run_shop     "$2" ;;
+    # shop 도 wipe 하지 않는다 — 멈춤으로 끊겨도 받은 것은 두고 못 받은 셀러만 다시 긁는다
+    shop)     if [ "$retry" = 1 ] || [ "$RESUME" = 1 ]; then run_shop "$2" missing; else run_shop "$2" all; fi ;;
     sdp)      if [ "$retry" = 1 ] || [ "$RESUME" = 1 ]; then run_sdp "$2" missing; else run_sdp "$2" all; fi ;;
   esac
 }
