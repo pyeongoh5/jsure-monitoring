@@ -40,6 +40,13 @@ class Qoo10BlockMiddleware:
         개별 meta 로 두면 새 요청이 조용히 plain 으로 나간다. 한 곳에서 건다.
         """
         request.meta.setdefault("playwright", True)
+        # scrapy-playwright 기본 wait_until 은 "load" 라 모든 서브리소스를 기다린다.
+        # 그런데 PLAYWRIGHT_ABORT_REQUEST 로 이미지·폰트·CSS 를 끊고 있어서 load
+        # 이벤트가 떨어지지 않고 navigation timeout 이 난다 — shop 이 성공 21건 뒤
+        # 전부 TimeoutError('Page.goto: ... waiting until "load"') 로 전멸했다.
+        # plp 는 이 값을 직접 지정해 두어 멀쩡했다. 지정이 없을 때만 채운다.
+        request.meta.setdefault("playwright_page_goto_kwargs",
+                                {"wait_until": "domcontentloaded"})
 
     def process_response(self, request, response, spider):
         if not is_block_page(response.body):
