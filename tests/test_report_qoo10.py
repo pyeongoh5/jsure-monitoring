@@ -44,59 +44,16 @@ def test_write_csv(tmp_path, monkeypatch):
     assert rows[2] == ["shopB", ""]  # NULL 은 빈 칸
 
 
-def test_send_mail_builds_attachment(tmp_path, monkeypatch):
-    path = tmp_path / "qoo10_report_2026-09-06.csv"
-    path.write_text("seller\n샵A\n", encoding="utf-8-sig")
-
-    sent = {}
-
-    class _SMTP:
-        def __init__(self, host, port):
-            sent["host"] = (host, port)
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def login(self, u, p):
-            sent["login"] = (u, p)
-
-        def send_message(self, msg):
-            sent["msg"] = msg
-
-    monkeypatch.setattr(report.smtplib, "SMTP_SSL", _SMTP)
-    monkeypatch.setenv("GMAIL_USER", "me@gmail.com")
-    monkeypatch.setenv("GMAIL_APP_PASSWORD", "pw")
-    monkeypatch.setenv("MAIL_TO", "a@x.com, b@x.com")
-
-    report.send_mail([(path, 2)], 2, "2026-09-06")
-
-    msg = sent["msg"]
-    assert sent["host"] == ("smtp.gmail.com", 465)
-    assert sent["login"] == ("me@gmail.com", "pw")
-    assert msg["To"] == "a@x.com, b@x.com"
-    assert "2026-09-06" in msg["Subject"]
-    att = list(msg.iter_attachments())
-    assert len(att) == 1
-    assert att[0].get_filename() == "qoo10_report_2026-09-06.csv"
-
-
 def test_main_fails_when_a_main_category_is_empty(tmp_path, monkeypatch, capsys):
     """대분류 하나가 통째로 비면 '적게 긁고 깨끗한' 결과가 통과하면 안 된다."""
     monkeypatch.chdir(tmp_path)
     empty_for = list(report.MAIN_CATEGORIES)[2]
     monkeypatch.setattr(report, "write_csv",
                         lambda path, main=None: 0 if main == empty_for else 5)
-    sent = []
-    monkeypatch.setattr(report, "send_mail", lambda *a: sent.append(a))
-
     with pytest.raises(SystemExit) as e:
         report.main()
 
     assert empty_for in str(e.value)
-    assert sent == []
 
 
 def test_main_writes_one_csv_per_main_category(tmp_path, monkeypatch):
@@ -108,9 +65,6 @@ def test_main_writes_one_csv_per_main_category(tmp_path, monkeypatch):
         return 3
 
     monkeypatch.setattr(report, "write_csv", fake)
-    monkeypatch.setattr(report, "send_mail", lambda paths, n, today: None)
-    monkeypatch.setenv("MAIL_TO", "a@x.com")   # main() 이 발송 후 출력에 쓴다
-
     report.main()
 
     assert [m for _, m in calls] == list(report.MAIN_CATEGORIES)

@@ -12,11 +12,8 @@ description: Use when the user asks to run, resume, or debug a Qoo10 collection 
 
 ```bash
 docker info >/dev/null 2>&1 || open -a Docker   # 데몬 먼저. 기동까지 20~30초
-./run_qoo10.sh --dry-run    # 수집만, 메일 없음
-./run_qoo10.sh              # 수집 + 메일 발송
+./run_qoo10.sh              # 전체 수집
 ```
-
-메일 발송은 외부로 나가는 동작이다. 사용자가 명시하지 않았으면 `--dry-run` 으로 돌리고 끝나고 물어볼 것.
 
 전체 실행은 몇 시간 걸린다. `run_in_background: true` 로 띄우고 로그를 Monitor 로 지켜볼 것:
 
@@ -37,7 +34,7 @@ tail -f <log> | grep -E --line-buffered "^=== |\[verify |Traceback|!! "
 | plp | JP/KR 각각 행 > 0 **그리고** category3 커버리지 ≥ `QOO10_PLP_MIN_CAT_PCT`(90%) |
 | sdp | 행 > 0, `company IS NULL` ≤ `QOO10_SDP_MAX_NULL_PCT`(10%), url 중복 0 |
 | shop | 행 > 0 |
-| report | CSV 행 > 0 (`report_qoo10.py` 가 자체 판정) |
+| report | 대분류 5종 각각 행 > 0 (`report_qoo10.py` 가 자체 판정) |
 
 검증 기준일은 실행 시작일(`RUN_DATE`)이고 `year_date >= RUN_DATE` 로 센다 — 수집이 자정을 넘겨도 샌다.
 
@@ -81,7 +78,7 @@ KILL 되면 파이프라인의 `close_spider` 커밋이 안 돈다. plp/sdp 파�
 ./run_qoo10.sh plp           # plp 만
 
 # JP 는 이미 DB 에 들어갔고 KR 만 남았을 때 (JP 재수집 안 함)
-QOO10_PLP_REGIONS=KR QOO10_RUN_DATE=2026-10-26 ./run_qoo10.sh --from plp --dry-run
+QOO10_PLP_REGIONS=KR QOO10_RUN_DATE=2026-10-26 ./run_qoo10.sh --from plp --resume
 ```
 
 `QOO10_PLP_REGIONS` 는 재시도 시 DELETE 범위도 같이 좁힌다 — KR 만 돌 때 JP 행은 안 지운다.

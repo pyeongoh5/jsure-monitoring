@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Qoo10 수집 → 단계마다 검증 → 실패하면 느리게 자동 재실행 → 통합 CSV → 메일.
+# Qoo10 수집 → 단계마다 검증 → 실패하면 자동 재실행 → 대분류별 CSV.
 #   ./run_qoo10.sh                전체 (category plp sdp shop report)
-#   ./run_qoo10.sh --dry-run      메일 없이 CSV 까지
 #   ./run_qoo10.sh sdp            한 단계만
 #   ./run_qoo10.sh --from sdp     그 단계부터 끝까지 (재개)
 #   ./run_qoo10.sh plp --resume   이미 수집된 건 두고 빠진 것만 (plp/sdp 는 mode=missing)
@@ -11,7 +10,6 @@
 #   QOO10_SDP_OPTS="-s DOWNLOAD_DELAY=0.6 -s AUTOTHROTTLE_TARGET_CONCURRENCY=2" ./run_qoo10.sh sdp
 #   QOO10_PLP_OPTS / QOO10_SHOP_OPTS / QOO10_CATEGORY_OPTS 도 동일.
 #
-# 메일 설정은 .env (GMAIL_USER / GMAIL_APP_PASSWORD / MAIL_TO) 참고.
 # 검증 임계치는 scripts/verify_qoo10.py 참고.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -93,7 +91,6 @@ LOG_LEVEL=${QOO10_LOG_LEVEL:-INFO}
 # year_date >= RUN_DATE 가 0건이 되어 검증이 거짓 FAIL 한다 — UTC 로 맞춘다.
 RUN_DATE=${QOO10_RUN_DATE:-$(date -u +%F)}
 
-DRY_RUN=""
 FROM=""
 ONLY=""
 # 첫 시도부터 missing 모드로. 중단된 수집을 이어갈 때 쓴다 (plp/sdp 만 해당).
@@ -101,7 +98,6 @@ ONLY=""
 RESUME=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dry-run) DRY_RUN="--dry-run" ;;
     --resume)  RESUME=1 ;;
     --from)    FROM="${2:?--from 뒤에 단계 이름이 필요합니다}"; shift ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
@@ -230,7 +226,7 @@ do_stage() {
 
   if [ "$stage" = report ]; then
     # report 는 자체적으로 0건이면 실패한다 (verify 대상 아님)
-    "$PYTHON" scripts/report_qoo10.py ${DRY_RUN:+"$DRY_RUN"}
+    "$PYTHON" scripts/report_qoo10.py
     return
   fi
 

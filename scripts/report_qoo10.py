@@ -1,7 +1,6 @@
-"""Qoo10 통합 조회 결과를 대분류별 CSV 로 뽑아 메일로 보낸다.
+"""Qoo10 통합 조회 결과를 대분류별 CSV 로 뽑는다.
 
-    python scripts/report_qoo10.py            # CSV 생성 + 메일 발송
-    python scripts/report_qoo10.py --dry-run  # CSV 만 생성 (발송 안 함)
+    python scripts/report_qoo10.py
 
 대분류 귀속은 셀러 -> plp.category3_code -> qoo10_categories.main_category 로
 따라간다. sdp/shop 은 셀러 단위라 대분류 정보가 없기 때문이다. 한 셀러가 여러
@@ -9,16 +8,11 @@
 
 환경변수:
     DATABASE_URL         (default: postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb)
-    GMAIL_USER           보내는 Gmail 주소
-    GMAIL_APP_PASSWORD   Gmail 앱 비밀번호 (일반 비번 아님)
-    MAIL_TO              받는사람. 콤마로 여러 명
 """
 import csv
 import os
-import smtplib
 import sys
 from datetime import date
-from email.message import EmailMessage
 
 import psycopg2
 
@@ -61,7 +55,7 @@ SELECT sdp.*, shop.follower_cnt
  ORDER BY shop.follower_cnt DESC NULLS LAST;
 """
 
-# 파일명에 쓸 라틴 슬러그. 일본어 파일명은 메일/OS 간 깨지기 쉽다.
+# 파일명에 쓸 라틴 슬러그. 일본어 파일명은 OS/도구 간 깨지기 쉽다.
 MAIN_CATEGORIES = {
     "ビューティー・コスメ": "beauty",
     "レディースファッション": "ladies-fashion",
@@ -91,28 +85,6 @@ def write_csv(path, main_category=None):
     return len(rows)
 
 
-def send_mail(paths, row_count, today):
-    user = os.environ["GMAIL_USER"]
-    password = os.environ["GMAIL_APP_PASSWORD"]
-    to = [addr.strip() for addr in os.environ["MAIL_TO"].split(",") if addr.strip()]
-
-    msg = EmailMessage()
-    msg["Subject"] = f"[Qoo10] 수집 결과 {today}"
-    msg["From"] = user
-    msg["To"] = ", ".join(to)
-    lines = "\n".join(f"  {os.path.basename(p)}: {n}행" for p, n in paths)
-    msg.set_content(f"수집일자: {today}\n총 행 수: {row_count}\n\n대분류별:\n{lines}\n\n첨부 CSV 확인 바랍니다.")
-
-    for path, _ in paths:
-        with open(path, "rb") as f:
-            msg.add_attachment(f.read(), maintype="text", subtype="csv",
-                               filename=os.path.basename(path))
-
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-        smtp.login(user, password)
-        smtp.send_message(msg)
-
-
 def main():
     today = date.today().isoformat()
 
@@ -127,17 +99,12 @@ def main():
 
     row_count = sum(n for _, n in paths)
 
-    # 0건은 dry-run 에서도 실패로 본다 — report 단계의 검증 역할을 겸한다.
-    # 대분류 하나라도 비면 그 대분류 수집이 통째로 빠진 것이다.
+    # report 단계의 검증 역할을 겸한다. 대분류 하나라도 비면 그 대분류 수집이
+    # 통째로 빠진 것인데 합계만 보면 통과해버린다.
     if empty:
         sys.exit(f"행이 0건인 대분류가 있습니다: {empty}. 수집이 정상인지 확인하세요.")
 
-    if "--dry-run" in sys.argv:
-        print("dry-run: 메일 발송 생략")
-        return
-
-    send_mail(paths, row_count, today)
-    print(f"sent to {os.environ['MAIL_TO']}")
+    print(f"총 {row_count}행 / {len(paths)}개 파일")
 
 
 if __name__ == "__main__":

@@ -35,26 +35,21 @@ docker compose --profile rakuten-rate-limit up --build scrapy_rakuten_rate_limit
 
 > `--profile` 미지정 시 스파이더 서비스는 정의만 되어 있고 기동되지 않습니다.
 
-### 전체 자동화 (수집 → CSV → 메일)
+### 전체 자동화 (수집 → 검증 → 대분류별 CSV)
 
-`./run_qoo10.sh` 한 번으로 Qoo10 체인 전체를 돌리고, 통합 조회 결과를 CSV로 뽑아 메일로 보냅니다.
+`./run_qoo10.sh` 한 번으로 Qoo10 체인 전체를 돌리고, 통합 조회 결과를 대분류별 CSV로 뽑습니다.
 
 ```bash
-./run_qoo10.sh              # 전체 실행 후 메일 발송
-./run_qoo10.sh --dry-run    # 메일 없이 CSV 까지만 (설정 확인용)
+./run_qoo10.sh              # 전체 실행
+./run_qoo10.sh --from sdp   # 특정 단계부터 재개
+./run_qoo10.sh plp --resume # 이미 수집된 것은 두고 빠진 것만
 ```
 
 순서: `category` → `plp`(JP 3병렬 → KR 3병렬) → `sdp` → `shop` → `scripts/report_qoo10.py`.
-중간에 하나라도 실패하면 즉시 중단되고 메일은 나가지 않습니다.
+각 단계가 끝나면 `scripts/verify_qoo10.py` 가 검증하고, 미달이면 빠진 것만 자동 재수집합니다.
 
-메일 설정은 레포 루트 `.env` (gitignore 됨):
-
-```bash
-GMAIL_USER=you@gmail.com
-GMAIL_APP_PASSWORD=xxxxxxxxxxxxxxxx   # Google 계정 → 보안 → 앱 비밀번호 (일반 비번 아님)
-MAIL_TO=a@example.com,b@example.com
-DATABASE_URL=postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb  # 생략 시 이 값
-```
+대분류별 CSV 는 `qoo10_report_<날짜>_<슬러그>.csv` 로 떨어집니다
+(beauty / ladies-fashion / supplement-diet / daily-goods / food-drugstore).
 
 CSV는 `qoo10_report_YYYY-MM-DD.csv` 로 저장되며 `utf-8-sig` 로 써서 Excel에서 바로 열립니다
 (아래 pgAdmin 인코딩 수동 작업 불필요).
