@@ -28,6 +28,10 @@ STAGES=(category plp sdp shop report)
 # 중단됐다 — 진전이 있는데 횟수로 끊으면 안 된다.
 MAX_RETRY=${QOO10_MAX_RETRY:-30}
 
+# 재시도 1회의 증가분이 전체의 이 비율(‰) 미만이면 고갈로 본다.
+# 0 으로 두면 '한 건이라도 늘면 계속' 이라 수렴이 영영 안 온다.
+MIN_GAIN_PERMILLE=${QOO10_MIN_GAIN_PERMILLE:-10}
+
 # 검증 실패 시 단계를 이 순서로 느리게 다시 돌린다. 마지막까지 실패하면 중단.
 # ponytail: 산술 대신 리터럴 사다리. 노브가 늘면 그때 계산식으로.
 RETRY_OPTS=(
@@ -258,8 +262,11 @@ do_stage() {
     # 재시도가 한 건도 못 늘렸으면 사이트에 더 줄 게 없는 것이다. 임계치를 더
     # 쫓아봐야 같은 자리를 반복할 뿐이다. 실제 사례: KR 은 shipFromNation=KR
     # 필터 때문에 한국발송 상품이 없는 카테고리가 많아 커버리지 상한이 54% 다.
-    if [ "$before" = "$after" ] && [ "$after" != 0 ]; then
-      echo "== $stage 수렴: 재시도 $try 회차가 행을 늘리지 못함 ($after 행). 통과로 처리한다." >&2
+    # 한 건이라도 늘면 '진전' 으로 치면 안 된다. 실측: KR 재시도가 1시간에
+    # 카테고리 8개(0.7%)씩 늘어 남은 372개를 채우려면 46시간이 걸렸다.
+    # 증가분이 임계치 미만이면 사실상 고갈로 본다.
+    if [ "$after" != 0 ] && [ "$(( (after - before) * 1000 / after ))" -lt "$MIN_GAIN_PERMILLE" ]; then
+      echo "== $stage 수렴: 재시도 $try 회차 증가분 $((after - before))행 (<${MIN_GAIN_PERMILLE}‰). 통과로 처리한다." >&2
       verify "$stage" || true
       return 0
     fi
