@@ -33,9 +33,16 @@ class Qoo10ShopSpider(Spider):
         "DOWNLOADER_MIDDLEWARES": {
             "scrapy_app.middlewares.qoo10_block_middleware.Qoo10BlockMiddleware": 550,
         },
-        "CONCURRENT_REQUESTS": 32,
-        "CONCURRENT_REQUESTS_PER_DOMAIN": 8,
-        "DOWNLOAD_DELAY": 0,
+        # 브라우저 경유라 동시 32는 페이지 32개를 동시에 띄우는 것이고, 네비게이션이
+        # 기본 30초를 넘겨 전부 TimeoutError 가 됐다 (실측: 1,013행 중 992행이 NULL,
+        # 성공 21건). sdp 와 같은 수준으로 낮추고 타임아웃도 넉넉히 준다.
+        "CONCURRENT_REQUESTS": 8,
+        "CONCURRENT_REQUESTS_PER_DOMAIN": 4,
+        "PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT": 60000,
+        "DOWNLOAD_DELAY": 0.25,
+        "RANDOMIZE_DOWNLOAD_DELAY": True,
+        "RETRY_ENABLED": True,
+        "RETRY_TIMES": 3,
         # 4xx/5xx 도 콜백으로 받아 follower_cnt=NULL 로 1행 저장
         "HTTPERROR_ALLOW_ALL": True,
     }

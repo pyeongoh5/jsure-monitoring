@@ -11,6 +11,7 @@
     QOO10_PLP_STRICT_REGIONS 커버리지 기준을 적용할 region (default JP)
     QOO10_SDP_MAX_NULL_PCT  sdp 에서 허용할 company NULL 비율 %    (default 10)
     QOO10_SDP_MIN_COVER_PCT PLP 셀러 대비 sdp 커버리지 %           (default 95)
+    QOO10_SHOP_MAX_NULL_PCT shop 에서 허용할 follower_cnt NULL %   (default 20)
     DATABASE_URL            (default: postgresql://scrapyuser:scrapypass@localhost:5432/scrapydb)
 """
 import os
@@ -105,9 +106,31 @@ def check_sdp(cur, since):
 
 
 def check_shop(cur, since):
-    cur.execute("SELECT count(*) FROM qoo10_shop WHERE year_date >= %s", (since,))
-    (n,) = cur.fetchone()
-    return n > 0, f"rows={n}"
+    """셀러 커버리지 + follower_cnt NULL 비율.
+
+    errback 이 실패한 요청마다 follower_cnt=NULL 행을 남긴다. 행 수만 보면
+    전부 실패해도 통과한다 — 실측으로 1,013행 중 992행이 NULL 인 상태가
+    '수집됨' 으로 보였다.
+    """
+    max_null_pct = float(os.environ.get("QOO10_SHOP_MAX_NULL_PCT", 20))
+
+    cur.execute(
+        "SELECT count(DISTINCT seller) FROM qoo10_plp WHERE year_date >= %s",
+        (since,),
+    )
+    (expected,) = cur.fetchone()
+
+    cur.execute(
+        "SELECT count(*), count(*) FILTER (WHERE follower_cnt IS NULL)"
+        "  FROM qoo10_shop WHERE year_date >= %s",
+        (since,),
+    )
+    total, nulls = cur.fetchone()
+    null_pct = 100.0 * nulls / total if total else 100.0
+    cover_pct = 100.0 * total / expected if expected else 0.0
+    ok = total > 0 and null_pct <= max_null_pct and cover_pct >= 95.0
+    return ok, (f"rows={total}/{expected} ({cover_pct:.1f}%) "
+                f"follower NULL={nulls} ({null_pct:.1f}% / 허용 {max_null_pct}%)")
 
 
 CHECKS = {

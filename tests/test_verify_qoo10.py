@@ -33,6 +33,23 @@ def test_check_category(rows, ok):
     assert verify.check_category(_Cur([(rows,)]), SINCE)[0] is ok
 
 
+def test_check_shop_all_null_is_a_failure(monkeypatch):
+    """errback 이 남긴 NULL 행이 '수집됨' 으로 통과하면 안 된다.
+    실측: 1,013행 중 992행 NULL (성공 21건)."""
+    monkeypatch.setenv("QOO10_SHOP_MAX_NULL_PCT", "20")
+    cur = _Cur([(13262,)], [(13262, 12992)])
+    assert verify.check_shop(cur, SINCE)[0] is False
+
+    # 정상: 커버리지 충분하고 NULL 적음
+    cur = _Cur([(13262,)], [(13259, 500)])
+    ok, detail = verify.check_shop(cur, SINCE)
+    assert ok is True, detail
+
+    # 커버리지 미달
+    cur = _Cur([(13262,)], [(1013, 20)])
+    assert verify.check_shop(cur, SINCE)[0] is False
+
+
 def test_check_plp_region_missing():
     # KR 이 통째로 없다 — 행 0 은 region 무관하게 실패
     cur = _Cur([(100,)], [("JP", 5000, 100)])
